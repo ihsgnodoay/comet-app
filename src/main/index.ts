@@ -1,6 +1,6 @@
 /**
  * Electron 主进程入口
- * 串口数据流全部在此进程；renderer 只通过 preload 白名单 API 通信。
+ * 主进程转发串口进程的数据；renderer 只通过 preload 白名单 API 通信。
  * 正式桌面应用只使用真实串口；测试夹具不参与运行时。
  */
 import { app, BrowserWindow, Menu } from 'electron';
@@ -151,11 +151,14 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit();
 });
 
-app.on('before-quit', async () => {
-  if (!backend) return;
-  try {
-    await backend.serial.disconnect();
-  } catch {
-    // 退出时忽略
-  }
+let readyToQuit = false;
+app.on('before-quit', event => {
+  if (readyToQuit || !backend) return;
+  event.preventDefault();
+  void backend.serial.shutdown().catch(err => {
+    console.error('[serial shutdown]', err);
+  }).finally(() => {
+    readyToQuit = true;
+    app.quit();
+  });
 });

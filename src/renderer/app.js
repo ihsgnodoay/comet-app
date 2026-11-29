@@ -27,6 +27,7 @@
   let selDeviceId = null;      // 设备栏里被点选的会话（用于高亮）
   let armRemove = null;        // 已连接会话的「再点一次确认删除」
   let connected = false;
+  let connectionBusy = false;
   let curPort = null;         // 当前连接的串口路径；null = 未连接
   let ports = [];
   let devices = [];
@@ -345,7 +346,11 @@
    * 双击 = Termius 式直连：打开（或切到）该会话的标签，按它保存的参数立即连接。
    * 串口是全局单连接：另一个端口正连着时不抢线，只打开会话并提示先断开。
    */
-  async function openDevice(d) {
+  function openDevice(d) {
+    return runConnectionAction(() => connectDevice(d));
+  }
+
+  async function connectDevice(d) {
     selDeviceId = d.id;
     let tab = tabs().find(t => t.dataset.deviceId === d.id) || tabs().find(t => t.dataset.port === d.port && !t.dataset.deviceId);
     if (tab) await activateTab(tab);
@@ -499,8 +504,27 @@
     syncQuickConn(s);
   }
 
+  function toggleConnect() {
+    return runConnectionAction(changeConnection);
+  }
+
+  async function runConnectionAction(action) {
+    if (connectionBusy) return;
+    connectionBusy = true;
+    const buttons = [$('#quickConn'), $('#connectBtn')].filter(Boolean);
+    buttons.forEach(btn => { btn.disabled = true; });
+    try {
+      await action();
+    } catch (err) {
+      toast('串口操作失败：' + err.message);
+    } finally {
+      connectionBusy = false;
+      buttons.forEach(btn => { btn.disabled = false; });
+    }
+  }
+
   /** 连接：没有会话时先建一个（并切回日志视图），连上后把它绑定到设备栏 */
-  async function toggleConnect() {
+  async function changeConnection() {
     if (connected) {
       const s = await comet.disconnect();
       applyStatus(s);
@@ -846,7 +870,12 @@
     $$('.tg').forEach(t => t.addEventListener('click', async () => {
       const on = !t.classList.contains('on');
       t.classList.toggle('on', on);
-      renderModem(await comet.setSignals({ [t.dataset.tg]: on }));
+      try {
+        renderModem(await comet.setSignals({ [t.dataset.tg]: on }));
+      } catch (err) {
+        t.classList.toggle('on', !on);
+        toast('设置信号失败：' + err.message);
+      }
     }));
 
     // 标签
