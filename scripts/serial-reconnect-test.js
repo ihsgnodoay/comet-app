@@ -35,7 +35,7 @@ if (process.parentPort) {
       if (!path) {
         await assert.rejects(service.connect(config), /打开 COM3 超时/);
         assert.equal((await service.connect(config)).connected, true);
-        assert.equal((await service.disconnect()).error, undefined);
+        assert.match((await service.disconnect()).error || '', /关闭 COM3 超时/);
       }
       for (let i = 0; i < 20; i++) {
         if (path) console.log(`${path}: cycle ${i + 1}/20`);

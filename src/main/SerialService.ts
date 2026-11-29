@@ -210,18 +210,12 @@ export class SerialService extends EventEmitter {
     }
   }
 
-  /**
-   * 界面上的断开不关闭 Windows 句柄。
-   * COM3 是 STM32 USB 虚拟串口，反复 CreateFile / CloseHandle 会让 usbser.sys 永久卡住。
-   */
+  /** 断开会关闭句柄，其他软件才能打开这个 COM 口。关闭前先停掉读操作。 */
   private async closeCurrent(): Promise<void> {
     if (!this.worker || !this.cfg || this.stopping) return;
-    try {
-      await this.request(this.worker, { type: 'suspend' }, `断开 ${this.cfg.path}`);
-    } finally {
-      this.cfg = null;
-      this.openedAt = 0;
-    }
+    await this.request(this.worker, { type: 'close' }, `关闭 ${this.cfg.path}`);
+    this.cfg = null;
+    this.openedAt = 0;
   }
 
   disconnect(): Promise<ConnectionStatus> {
