@@ -23,12 +23,32 @@ function sp(): typeof SP {
 
 const INITIAL_SIGNALS: ModemSignals = { dtr: false, rts: false, dsr: false, cts: false, dcd: false };
 
+function sameConfig(a: SerialConfig | null, b: SerialConfig): boolean {
+  return !!a
+    && a.path === b.path
+    && a.baudRate === b.baudRate
+    && a.dataBits === b.dataBits
+    && a.stopBits === b.stopBits
+    && a.parity === b.parity
+    && a.flowControl === b.flowControl
+    && a.dtr === b.dtr
+    && a.rts === b.rts;
+}
+
 export class SerialService extends EventEmitter {
   private port: SP.SerialPort | null = null;
   private cfg: SerialConfig | null = null;
   private openedAt = 0;
   private signals: ModemSignals = { ...INITIAL_SIGNALS };
   private lastError = '';
+  private operations: Promise<void> = Promise.resolve();
+  private pendingOpen: { port: SP.SerialPort; settled: Promise<void> } | null = null;
+
+  private serialize<T>(operation: () => Promise<T>): Promise<T> {
+    const result = this.operations.then(operation, operation);
+    this.operations = result.then(() => undefined, () => undefined);
+    return result;
+  }
 
   /** 枚举系统串口 */
   async listPorts(): Promise<PortInfo[]> {
@@ -52,8 +72,18 @@ export class SerialService extends EventEmitter {
   }
 
   /** 打开端口（带 3s 超时，避免驱动无响应时界面卡死） */
-  async connect(cfg: SerialConfig): Promise<ConnectionStatus> {
-    await this.disconnect();
+  connect(cfg: SerialConfig): Promise<ConnectionStatus> {
+    return this.serialize(async () => {
+      if (this.port?.isOpen && sameConfig(this.cfg, cfg)) {
+        this.lastError = '';
+        return this.status();
+      }
+      await this.disconnectCurrent();
+      return this.open(cfg);
+    });
+  }
+
+  private open(cfg: SerialConfig): Promise<ConnectionStatus> {
     const S = sp();
     const flow = cfg.flowControl;
     const options = {
@@ -81,12 +111,19 @@ export class SerialService extends EventEmitter {
       this.port = port;
 
       let settled = false;
+      let timedOut = false;
+      let settleOpenAttempt!: () => void;
+      const openAttempt = new Promise<void>(resolve => { settleOpenAttempt = resolve; });
+      this.pendingOpen = { port, settled: openAttempt };
+      const finishOpenAttempt = (): void => {
+        if (this.pendingOpen?.port === port) this.pendingOpen = null;
+        settleOpenAttempt();
+      };
       const timer = setTimeout(() => {
         if (settled) return;
         settled = true;
+        timedOut = true;
         this.lastError = `打开 ${cfg.path} 超时（3s）`;
-        if (this.port === port) this.port = null;
-        try { port.close(() => undefined); } catch { /* ignore */ }
         reject(new Error(this.lastError));
       }, 3000);
 
@@ -103,72 +140,147 @@ export class SerialService extends EventEmitter {
         this.emit('error', err.message);
       });
       port.on('close', () => {
-        if (this.port === port) this.port = null;
-        this.cfg = null;
-        this.emit('status', this.status());
+        if (this.port === port) {
+          this.port = null;
+          this.cfg = null;
+          this.openedAt = 0;
+          this.emit('status', this.status());
+        }
       });
 
       port.open(err => {
+        if (timedOut) {
+          if (!err && port.isOpen) {
+            port.close(closeErr => {
+              if (closeErr) {
+                this.lastError = closeErr.message;
+                this.emit('error', closeErr.message);
+              }
+              finishOpenAttempt();
+            });
+          } else {
+            if (this.port === port) this.port = null;
+            finishOpenAttempt();
+          }
+          return;
+        }
         if (err) {
           this.lastError = err.message;
           if (this.port === port) this.port = null;
+          this.cfg = null;
+          this.openedAt = 0;
+          finishOpenAttempt();
           finish(() => reject(err));
           return;
         }
+        clearTimeout(timer);
         this.cfg = cfg;
         this.openedAt = Date.now();
+        this.lastError = '';
         this.signals = { ...INITIAL_SIGNALS, dtr: cfg.dtr, rts: cfg.rts };
-        port.set({ dtr: cfg.dtr, rts: cfg.rts }, () => {
+        finishOpenAttempt();
+        port.set({ dtr: cfg.dtr, rts: cfg.rts }, err => {
+          if (err) {
+            this.lastError = err.message;
+            port.close(closeErr => {
+              if (closeErr) {
+                this.lastError = closeErr.message;
+                this.emit('error', closeErr.message);
+              }
+              finish(() => reject(err));
+            });
+            return;
+          }
           this.emit('modem', this.signals);
+          this.emit('status', this.status());
+          finish(() => resolve(this.status()));
         });
-        this.emit('status', this.status());
-        finish(() => resolve(this.status()));
       });
     });
   }
 
   /** 关闭端口 */
-  async disconnect(): Promise<ConnectionStatus> {
+  disconnect(): Promise<ConnectionStatus> {
+    return this.serialize(() => this.disconnectCurrent());
+  }
+
+  private async disconnectCurrent(): Promise<ConnectionStatus> {
+    const pending = this.pendingOpen;
+    if (pending && pending.port === this.port) await pending.settled;
+
     const port = this.port;
-    this.port = null;
-    this.cfg = null;
-    if (port && port.isOpen) {
-      await new Promise<void>(resolve => {
-        port.close(() => resolve());
-      });
+    let error: string | undefined;
+    try {
+      if (port?.closing) await this.waitForClose(port);
+      if (port?.isOpen) {
+        await new Promise<void>((resolve, reject) => {
+          port.close(err => {
+            if (err) {
+              reject(err);
+              return;
+            }
+            resolve();
+          });
+        });
+      }
+    } catch (err) {
+      error = (err as Error).message;
+      this.lastError = error;
+      this.emit('error', error);
     }
-    this.openedAt = 0;
-    const s = this.status();
+    if (this.port === port && !port?.isOpen && !port?.closing) {
+      this.port = null;
+      this.cfg = null;
+    }
+    if (!this.port) this.openedAt = 0;
+    if (!error) this.lastError = '';
+    const s = this.status(error);
     this.emit('status', s);
     return s;
   }
 
+  private async waitForClose(port: SP.SerialPort): Promise<void> {
+    const deadline = Date.now() + 3000;
+    while (port.closing) {
+      if (Date.now() >= deadline) throw new Error(`关闭 ${port.path} 超时`);
+      await new Promise<void>(resolve => setTimeout(resolve, 25));
+    }
+  }
+
   /** 写数据，返回实际写入字节数 */
-  async write(data: Buffer): Promise<number> {
-    const port = this.port;
-    if (!port || !port.isOpen) throw new Error('端口未打开');
-    return new Promise<number>((resolve, reject) => {
-      port.write(data, err => (err ? reject(err) : resolve(data.length)));
+  write(data: Buffer): Promise<number> {
+    return this.serialize(async () => {
+      const port = this.port;
+      if (!port || !port.isOpen) throw new Error('端口未打开');
+      return new Promise<number>((resolve, reject) => {
+        port.write(data, err => (err ? reject(err) : resolve(data.length)));
+      });
     });
   }
 
   /** 设置 DTR / RTS，并读回 modem 状态 */
-  async setSignals(next: { dtr?: boolean; rts?: boolean }): Promise<ModemSignals> {
-    if (next.dtr !== undefined) this.signals.dtr = next.dtr;
-    if (next.rts !== undefined) this.signals.rts = next.rts;
-    const port = this.port;
-    if (port && port.isOpen) {
-      await new Promise<void>((resolve, reject) => {
-        port.set({ dtr: this.signals.dtr, rts: this.signals.rts }, err => (err ? reject(err) : resolve()));
-      });
-      await this.readModem();
-    }
-    this.emit('modem', this.signals);
-    return { ...this.signals };
+  setSignals(next: { dtr?: boolean; rts?: boolean }): Promise<ModemSignals> {
+    return this.serialize(async () => {
+      if (next.dtr !== undefined) this.signals.dtr = next.dtr;
+      if (next.rts !== undefined) this.signals.rts = next.rts;
+      const port = this.port;
+      if (port && port.isOpen) {
+        await new Promise<void>((resolve, reject) => {
+          port.set({ dtr: this.signals.dtr, rts: this.signals.rts }, err => (err ? reject(err) : resolve()));
+        });
+        await this.readModemCurrent();
+      }
+      this.emit('modem', this.signals);
+      return { ...this.signals };
+    });
   }
 
   /** 读取 DSR / CTS / DCD */
-  async readModem(): Promise<ModemSignals> {
+  readModem(): Promise<ModemSignals> {
+    return this.serialize(() => this.readModemCurrent());
+  }
+
+  private async readModemCurrent(): Promise<ModemSignals> {
     const port = this.port;
     if (port && port.isOpen) {
       await new Promise<void>(resolve => {

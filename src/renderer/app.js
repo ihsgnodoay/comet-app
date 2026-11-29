@@ -502,7 +502,9 @@
   /** 连接：没有会话时先建一个（并切回日志视图），连上后把它绑定到设备栏 */
   async function toggleConnect() {
     if (connected) {
-      applyStatus(await comet.disconnect());
+      const s = await comet.disconnect();
+      applyStatus(s);
+      if (s.error) toast('断开失败：' + s.error);
       return;
     }
     if (opts.hex) {

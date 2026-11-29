@@ -107,16 +107,23 @@ export function registerIpc(b: Backend): void {
       return combinedStatus(b);
     } catch (err) {
       const msg = (err as Error).message;
-      emit(b, 'serial:error', msg);
-      emitLine(b, b.sessions.addLine(b.activeSessionId, 'err', '连接失败：' + msg));
-      return { ...combinedStatus(b), error: msg };
+      const message = /access denied|ebusy/i.test(msg)
+        ? msg + '（端口可能仍被其他程序占用，请关闭其他串口工具后重试）'
+        : msg;
+      emit(b, 'serial:error', message);
+      emitLine(b, b.sessions.addLine(b.activeSessionId, 'err', '连接失败：' + message));
+      return { ...combinedStatus(b), error: message };
     }
   });
 
   ipcMain.handle('serial:disconnect', async (): Promise<ConnectionStatus> => {
-    await b.serial.disconnect();
-    emitLine(b, b.sessions.addLine(b.activeSessionId, 'sys', '已断开端口'));
-    const s = combinedStatus(b);
+    const disconnected = await b.serial.disconnect();
+    if (disconnected.error) {
+      emitLine(b, b.sessions.addLine(b.activeSessionId, 'err', '断开失败：' + disconnected.error));
+    } else {
+      emitLine(b, b.sessions.addLine(b.activeSessionId, 'sys', '已断开端口'));
+    }
+    const s = { ...combinedStatus(b), error: disconnected.error };
     emit(b, 'serial:status', s);
     return s;
   });
