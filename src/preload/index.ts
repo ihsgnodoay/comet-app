@@ -20,11 +20,11 @@ const ALLOWED_EVENTS: EventChannel[] = [
 
 const api: CometAPI = {
   listPorts: () => ipcRenderer.invoke('serial:list'),
-  connect: config => ipcRenderer.invoke('serial:connect', config),
-  disconnect: () => ipcRenderer.invoke('serial:disconnect'),
+  connect: (config, sessionId) => ipcRenderer.invoke('serial:connect', config, sessionId),
+  disconnect: sessionId => ipcRenderer.invoke('serial:disconnect', sessionId),
   getStatus: () => ipcRenderer.invoke('serial:status'),
   send: payload => ipcRenderer.invoke('serial:send', payload),
-  setSignals: signals => ipcRenderer.invoke('serial:signals', signals),
+  setSignals: (signals, sessionId) => ipcRenderer.invoke('serial:signals', signals, sessionId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
   setSettings: patch => ipcRenderer.invoke('settings:set', patch),
   getDevices: () => ipcRenderer.invoke('devices:list'),

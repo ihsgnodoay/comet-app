@@ -114,15 +114,26 @@ app.whenReady().then(() => {
       let bootError = '';
       let step = '';
       let tabsAtBoot = -1;
+      let parsed = {
+        noQuickConnect: false,
+        selectionState: false,
+        navToggleWorks: false
+      };
       try {
         const r = await win?.webContents.executeJavaScript(
-          'JSON.stringify({done: window.__cometBootDone === true, err: String(window.__cometBootError || ""), comet: typeof window.comet, tabs: document.querySelectorAll("#tabs .tab").length, noSession: document.body.classList.contains("no-session"), emptyShown: getComputedStyle(document.getElementById("emptyState")).display, formInCenter: !!document.querySelector("#emptySlot .settings-body"), consoleHidden: getComputedStyle(document.querySelector(".console")).display, devItems: document.querySelectorAll("#devList .dev").length, devX: document.querySelectorAll("#devList .dev-x").length, portOptions: document.querySelectorAll("#fPort option").length, noPortHint: (function(){var e=document.getElementById("emptyPorts"); return e ? e.classList.contains("on") + "|" + e.textContent.slice(0,12) : "missing";})(), conn: (function(){var b=document.getElementById("quickConn"); return b ? b.className + "|" + b.textContent.trim() : "missing";})(), settingsBtn: !!document.getElementById("openSettings")})'
+          'JSON.stringify({done: window.__cometBootDone === true, err: String(window.__cometBootError || ""), comet: typeof window.comet, tabs: document.querySelectorAll("#tabs .tab").length, noSession: document.body.classList.contains("no-session"), emptyShown: getComputedStyle(document.getElementById("emptyState")).display, formInCenter: !!document.querySelector("#emptySlot .settings-body"), consoleHidden: getComputedStyle(document.querySelector(".console")).display, devItems: document.querySelectorAll("#devList .dev").length, devX: document.querySelectorAll("#devList .dev-x").length, portOptions: document.querySelectorAll("#fPort option").length, noPortHint: (function(){var e=document.getElementById("emptyPorts"); return e ? e.classList.contains("on") + "|" + e.textContent.slice(0,12) : "missing";})(), noQuickConnect: !document.getElementById("quickConn"), selectionState: document.getElementById("stateText").textContent === "SELECT PORT", navToggleWorks: (function(){var n=document.querySelector(".nav"), b=document.getElementById("navToggle"); b.click(); var open=getComputedStyle(n).display !== "none"; b.click(); return open && getComputedStyle(n).display === "none";})(), settingsBtn: !!document.getElementById("openSettings")})'
         );
         diag('[executeJavaScript] ' + r);
-        const parsed = JSON.parse(r as string) as { done: boolean; err: string; tabs: number };
-        bootDone = parsed.done === true;
-        bootError = parsed.err;
-        tabsAtBoot = parsed.tabs;
+        const result = JSON.parse(r as string) as {
+          done: boolean; err: string; tabs: number;
+          noQuickConnect: boolean;
+          selectionState: boolean;
+          navToggleWorks: boolean;
+        };
+        parsed = result;
+        bootDone = result.done === true;
+        bootError = result.err;
+        tabsAtBoot = result.tabs;
       } catch (err) {
         bootError = (err as Error).message;
         diag('[executeJavaScript-error] ' + bootError);
@@ -135,6 +146,10 @@ app.whenReady().then(() => {
       if (bootDone && tabsAtBoot !== 0) {
         smokeErrors++;
         console.error('[smoke] 启动时应为零会话，实际 tabs=' + tabsAtBoot);
+      }
+      if (bootDone && (!parsed.noQuickConnect || !parsed.selectionState || !parsed.navToggleWorks)) {
+        smokeErrors++;
+        console.error('[smoke] 新建会话状态 / 连接按钮 / 侧边栏切换检查失败');
       }
       diag('[result] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors + ' tabs=' + tabsAtBoot);
       console.log('[smoke] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors);

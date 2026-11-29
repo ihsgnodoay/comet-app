@@ -27,7 +27,9 @@
   let selDeviceId = null;      // 设备栏里被点选的会话（用于高亮）
   let armRemove = null;        // 已连接会话的「再点一次确认删除」
   let connected = false;
+  let serialSessionId = null;
   let connectionBusy = false;
+  let sessionDraft = true;
   let curPort = null;         // 当前连接的串口路径；null = 未连接
   let ports = [];
   let devices = [];
@@ -164,7 +166,10 @@
     };
     ports.forEach(p => addOpt(p.path, p.path));
     // 已保存但此刻没接在电脑上的设备端口也列出来，方便改参数或另存
-    devices.forEach(d => { if (d.port && !ports.some(p => p.path === d.port)) addOpt(d.port, d.port + '（未接入）'); });
+    const savedPorts = new Set(devices.map(d => d.port));
+    for (const path of savedPorts) {
+      if (path && !ports.some(p => p.path === path)) addOpt(path, path + '（未接入）');
+    }
     const all = Array.from(sel.options).map(o => o.value);
     if (cur && all.includes(cur)) sel.value = cur;
     else if (all.length) sel.value = all.includes(settings?.serial?.path) ? settings.serial.path : all[0];
@@ -175,7 +180,7 @@
       ph.textContent = '未发现串口设备';
       ph.disabled = true;
       sel.appendChild(ph);
-      sel.value = '';
+      if (!all.includes(cur)) sel.value = '';
     }
     const hint = $('#emptyPorts');
     if (hint) {
@@ -226,11 +231,11 @@
       b.dataset.baud = String(d.baudRate);
       b.dataset.chip = d.chip;
       b.dataset.tag = d.tag;
-      b.innerHTML = '<span class="dev-dot ' + (curPort === d.port ? 'ok' : '') + '"></span>' +
+      b.innerHTML = '<span class="dev-dot"></span>' +
         '<span class="dev-main"><span class="dev-name"></span><span class="dev-sub"></span></span>' +
         '<span class="dev-tag"></span>' +
         '<span class="dev-x" role="button" title="删除此会话">' + icon('i-x') + '</span>';
-      const framing = d.parity === 'Even' ? '8E1' : d.parity === 'Odd' ? '8O1' : '8N1';
+      const framing = (d.dataBits ?? 8) + (d.parity || 'None')[0].toUpperCase() + (d.stopBits ?? 1);
       b.querySelector('.dev-name').textContent = d.name;
       b.querySelector('.dev-sub').textContent = d.port + ' · ' + d.baudRate + ' ' + framing;
       b.querySelector('.dev-tag').textContent = d.tag;
@@ -246,6 +251,7 @@
     const labels = $$('.sec-label');
     if (labels[0] && labels[0].lastElementChild) labels[0].lastElementChild.textContent = devices.length + ' 个会话';
     refreshDeviceActive();
+    syncConnectionIndicators();
   }
 
   function renderQuick() {
@@ -289,17 +295,21 @@
 
   /** 把一条已保存会话的串口参数填进连接设置表单 */
   function fillConfig(d) {
-    const sels = $('.settings-body .sel select');
+    const sels = $$('.settings-body .sel select');
     if ($('#fName')) $('#fName').value = d.name || '';
     setSelect($('#fPort'), d.port);
     setSelect($('#fBaud'), d.baudRate);
-    const p = (d.parity || 'None').toLowerCase();
-    setSelect(sels[4], p === 'even' ? 'Even' : p === 'odd' ? 'Odd' : 'None');
+    setSelect(sels[2], d.dataBits ?? 8);
+    setSelect(sels[3], d.stopBits ?? 1);
+    setSelect(sels[4], d.parity || 'None');
+    setSelect(sels[5], d.flowControl === 'rtscts' ? 'RTS/CTS' : d.flowControl === 'xonxoff' ? 'XON/XOFF' : 'None');
+    $('.tg[data-tg="DTR"]').classList.toggle('on', d.dtr ?? true);
+    $('.tg[data-tg="RTS"]').classList.toggle('on', d.rts ?? false);
     $('#setPortTag').textContent = d.port;
     $('#iChip').textContent = d.chip;
     $('#iPort').textContent = d.port;
-    const framing = d.parity === 'Even' ? '8E1' : d.parity === 'Odd' ? '8O1' : '8N1';
-    $('#sbPort').textContent = d.port + ' · ' + d.baudRate + ' ' + framing;
+    const framing = (d.dataBits ?? 8) + (d.parity || 'None')[0].toUpperCase() + (d.stopBits ?? 1);
+    if (!connected) $('#sbPort').textContent = d.port + ' · ' + d.baudRate + ' ' + framing;
     updatePortInfo();
   }
 
@@ -309,29 +319,26 @@
     return el ? el.value.trim() : '';
   }
 
-  /** 按「端口」在设备栏里新建或更新一条会话记录并持久化 */
-  async function upsertDevice(cfg, name, live) {
-    let d = devices.find(x => x.port === cfg.path);
-    if (!d) {
-      d = {
-        id: 'dev-' + Date.now(),
-        name: name || cfg.path,
-        port: cfg.path,
-        baudRate: cfg.baudRate,
-        chip: (ports.find(p => p.path === cfg.path)?.manufacturer) || cfg.path,
-        tag: '串口',
-        parity: 'None',
-        online: !!live
-      };
-      devices.push(d);
-    } else {
-      if (name) d.name = name;
-      d.baudRate = cfg.baudRate;
-      d.online = !!live;
-    }
-    d.parity = cfg.parity.charAt(0).toUpperCase() + cfg.parity.slice(1);
-    devices = await comet.saveDevices(devices);
-    return d;
+  async function upsertDevice(cfg, name, deviceId) {
+    const d = devices.find(x => x.id === deviceId);
+    if (deviceId && !d) throw new Error('要更新的设备会话已不存在，请刷新后重试');
+    const record = {
+      id: d?.id || 'dev-' + crypto.randomUUID(),
+      name: name || d?.name || cfg.path,
+      port: cfg.path,
+      baudRate: cfg.baudRate,
+      dataBits: cfg.dataBits,
+      stopBits: cfg.stopBits,
+      flowControl: cfg.flowControl,
+      dtr: cfg.dtr,
+      rts: cfg.rts,
+      chip: ports.find(p => p.path === cfg.path)?.manufacturer || cfg.path,
+      tag: d?.tag || '串口',
+      parity: cfg.parity.charAt(0).toUpperCase() + cfg.parity.slice(1),
+      online: false
+    };
+    devices = await comet.saveDevices(d ? devices.map(item => item.id === d.id ? record : item) : [...devices, record]);
+    return record;
   }
 
   /** 单击：仅选中并填参数，不动任何标签 */
@@ -339,50 +346,26 @@
     selDeviceId = d.id;
     refreshDeviceActive();
     fillConfig(d);
-    toast('已选中 ' + d.name + ' · 双击直接连接');
+    toast('已选中 ' + d.name + ' · 双击打开会话');
   }
 
-  /**
-   * 双击 = Termius 式直连：打开（或切到）该会话的标签，按它保存的参数立即连接。
-   * 串口是全局单连接：另一个端口正连着时不抢线，只打开会话并提示先断开。
-   */
   function openDevice(d) {
-    return runConnectionAction(() => connectDevice(d));
-  }
-
-  async function connectDevice(d) {
-    selDeviceId = d.id;
-    let tab = tabs().find(t => t.dataset.deviceId === d.id) || tabs().find(t => t.dataset.port === d.port && !t.dataset.deviceId);
-    if (tab) await activateTab(tab);
-    else tab = await addTab(d.name, d, true);
-    fillConfig(d);
-    document.body.classList.remove('nav-hidden');
-    showView('settings');
-    refreshDeviceActive();
-    if (connected && curPort !== d.port) {
-      toast('已打开「' + d.name + '」· 串口正连着 ' + curPort + '，先断开再双击即可切换');
-      return;
-    }
-    const cfg = readConfig();
-    if (connected) {
-      await bindDeviceToTab(tab, cfg);
-      toast('「' + d.name + '」已在连接中');
-      return;
-    }
-    const s = await comet.connect(cfg);
-    applyStatus(s);
-    if (s.error) {
-      toast('「' + d.name + '」连接失败：' + s.error + ' · 检查参数后点「连接」重试');
-      return;
-    }
-    await bindDeviceToTab(tab, cfg);
-    toast('已连接「' + d.name + '」· ' + cfg.path + ' ' + cfg.baudRate);
+    return runConnectionAction(async () => {
+      const owner = tabs().find(t => t.dataset.deviceId === d.id && t.dataset.session === serialSessionId);
+      if (owner) {
+        await activateTab(owner);
+        setNav(false, true);
+        showView('devices');
+      } else {
+        enterEmpty(d);
+      }
+    });
   }
 
   /** 删除设备栏里的会话：同时关闭它的标签；已连接的要再点一次确认 */
   async function removeDevice(d) {
     const tab = tabs().find(t => t.dataset.deviceId === d.id);
-    if (tab && connected && curPort === d.port && armRemove !== d.id) {
+    if (tab && tab.dataset.session === serialSessionId && armRemove !== d.id) {
       armRemove = d.id;
       $$('#devList .dev-x').forEach(x => x.classList.toggle('arm', x.parentElement.dataset.id === d.id));
       toast('「' + d.name + '」正在连接 · 再点一次 × 确认删除并断开');
@@ -393,7 +376,7 @@
       return;
     }
     armRemove = null;
-    if (tab) await closeTab(tab);
+    if (tab && !await closeTab(tab, true)) return;
     devices = await comet.saveDevices(devices.filter(x => x.id !== d.id));
     selDeviceId = null;
     renderDevices();
@@ -401,20 +384,14 @@
   }
 
   /** 连接成功后：把当前标签绑定到设备栏里的会话（没有就新建一条），标签名跟随设备名 */
-  async function bindDeviceToTab(tab, cfg) {
-    const typed = typedName();
-    const known = devices.find(x => x.port === cfg.path);
-    const blank = /^新会话 \d+$/.test(tab.dataset.full) || tab.dataset.full === cfg.path;
-    // 新设备：用填写的名称，没填就用标签名（标签仍是「新会话 N」或端口名则退回端口名）
-    // 已有设备：填了名称就改名，否则沿用设备名
-    const name = typed || (known ? known.name : (blank ? cfg.path : tab.dataset.full));
-    const d = await upsertDevice(cfg, name, true);
+  async function bindDeviceToTab(tab, cfg, name = typedName()) {
+    const d = await upsertDevice(cfg, name || tab.dataset.full, tab.dataset.deviceId);
     tab.dataset.deviceId = d.id;
     tab.dataset.port = d.port;
     if (tab.dataset.full !== d.name) renameTab(tab, d.name);
-    selDeviceId = d.id;
+    if (tab.dataset.session === sessionId) selDeviceId = d.id;
     renderDevices();
-    fillConfig(d);
+    if (tab.dataset.session === sessionId) fillConfig(d);
   }
 
   /** 设备栏的 +：新建设备。只把表单清出来让你填，不建标签、不连接 */
@@ -433,11 +410,11 @@
   async function saveDeviceOnly() {
     const cfg = readConfig();
     if (!cfg.path) { toast('没有可保存的端口 · 请先接入串口设备'); return; }
-    const d = await upsertDevice(cfg, typedName(), false);
+    const d = await upsertDevice(cfg, typedName(), selDeviceId);
     selDeviceId = d.id;
     renderDevices();
-    fillConfig(d);
-    toast('已保存「' + d.name + '」到设备栏 · 双击即可连接');
+    $('#fName').value = d.name;
+    toast('已保存「' + d.name + '」的配置');
   }
 
   /* ---------------- 连接 ---------------- */
@@ -456,52 +433,52 @@
     };
   }
 
-  /** 顶部常驻连接按钮：状态、端口名、动作文字随连接状态同步 */
-  function syncQuickConn(s) {
-    const b = $('#quickConn');
-    if (!b) return;
-    const port = (s.config && s.config.path) || $('#fPort').value || '—';
-    b.classList.toggle('on', !!s.connected);
-    b.classList.toggle('off', !s.connected);
-    const p = b.querySelector('.conn-port');
-    const a = b.querySelector('.conn-act');
-    if (p) p.textContent = port;
-    if (a) a.textContent = s.connected ? '断开' : '连接';
-    b.title = (s.connected ? '断开 ' : '连接 ') + port + ' · 也可在左侧「连接设置」里改参数';
-  }
-
   function applyStatus(s) {
     connected = !!s.connected;
-    const nextPort = connected && s.config ? s.config.path : null;
-    const portChanged = nextPort !== curPort;
-    curPort = nextPort;
-    // 设备栏状态点只认「当前真正连着的端口」，断开 / 换端口时同步亮灭
-    if (portChanged) {
-      $$('#devList .dev').forEach(b => { b.querySelector('.dev-dot').className = 'dev-dot' + (curPort === b.dataset.port ? ' ok' : ''); });
-    }
-    $('#stateBadge').classList.toggle('off', !connected);
-    $('#stateText').textContent = connected ? 'CONNECTED' : 'DISCONNECTED';
-    const btn = $('#connectBtn');
-    btn.classList.toggle('connected', connected);
-    btn.innerHTML = connected ? icon('i-unlink') + '<span>断开连接</span>' : icon('i-link') + '<span>连接端口</span>';
-    $$('.sel').forEach(x => x.classList.toggle('disabled', connected));
+    serialSessionId = s.connected ? s.sessionId : null;
+    document.body.classList.toggle('port-connected', connected);
+    curPort = s.config?.path || null;
+    syncConnectionIndicators();
+    syncConnectionControls();
     $('#sbState').textContent = connected ? '● 已连接' : '○ 未连接';
     $('#sbState').style.color = connected ? 'var(--ok)' : 'var(--t3)';
-    $('#sbState').title = '点击连接 / 断开当前端口';
-    $('#cursorHint').textContent = connected ? '等待数据…'
-      : (s.error ? '未连接：' + s.error + ' · 点顶部齿轮换端口或检查占用'
-                 : '端口未打开 · 点顶部「连接」按钮或打开连接设置');
-    $$('#tabs .tab .dot').forEach(d => d.classList.toggle('ok', connected));
+    $('#sbState').title = connected ? '串口已连接' : '串口未连接';
     // 空状态看不到日志里的 cursorHint，连接失败原因直接显示在居中卡片里
     const err = $('#emptyErr');
     if (err) {
-      err.textContent = (!connected && s.error && !tabs().length) ? '连接失败：' + s.error : '';
+      err.textContent = (sessionDraft && s.error) ? '连接失败：' + s.error : '';
       err.classList.toggle('on', !!err.textContent);
     }
     const sRight = $$('.s-right span');
     if (sRight[0]) sRight[0].innerHTML = '<svg class="i" style="width:11px;height:11px"><use href="#i-info"/></svg> 真实串口 · serialport';
     if (s.config) $('#sbPort').textContent = s.config.path + ' · ' + s.config.baudRate + ' 8N1';
-    syncQuickConn(s);
+  }
+
+  function syncConnectionIndicators() {
+    const owner = tabs().find(tab => tab.dataset.session === serialSessionId);
+    tabs().forEach(tab => tab.querySelector('.dot').classList.toggle('ok', tab === owner));
+    $$('#devList .dev').forEach(device => {
+      device.querySelector('.dev-dot').classList.toggle('ok', owner?.dataset.deviceId === device.dataset.id);
+    });
+  }
+
+  function ownsConnection() {
+    return !!sessionId && sessionId === serialSessionId;
+  }
+
+  function showPortOccupied() {
+    toast(curPort + ' 已由其他会话连接，请先在该会话中断开');
+  }
+
+  function syncConnectionControls() {
+    const formConnected = ownsConnection();
+    $('#stateBadge').classList.toggle('off', !formConnected);
+    $('#stateText').textContent = sessionDraft ? 'SELECT PORT' : formConnected ? 'CONNECTED' : 'DISCONNECTED';
+    $('#cursorHint').textContent = formConnected ? '等待数据…' : '此会话未连接 · 打开连接设置以连接串口';
+    const btn = $('#connectBtn');
+    btn.classList.toggle('connected', formConnected);
+    btn.innerHTML = formConnected ? icon('i-unlink') + '<span>断开连接</span>' : icon('i-link') + '<span>连接端口</span>';
+    $$('.sel').forEach(x => x.classList.toggle('disabled', formConnected));
   }
 
   function toggleConnect() {
@@ -511,7 +488,7 @@
   async function runConnectionAction(action) {
     if (connectionBusy) return;
     connectionBusy = true;
-    const buttons = [$('#quickConn'), $('#connectBtn')].filter(Boolean);
+    const buttons = [$('#connectBtn'), $('#saveDevBtn')];
     buttons.forEach(btn => { btn.disabled = true; });
     try {
       await action();
@@ -525,31 +502,38 @@
 
   /** 连接：没有会话时先建一个（并切回日志视图），连上后把它绑定到设备栏 */
   async function changeConnection() {
-    if (connected) {
-      const s = await comet.disconnect();
+    if (ownsConnection()) {
+      const s = await comet.disconnect(sessionId);
       applyStatus(s);
       if (s.error) toast('断开失败：' + s.error);
       return;
     }
+    if (connected) { showPortOccupied(); return; }
     if (opts.hex) {
       const t = $('#sendInput').value.trim();
       if (t && !/^[0-9a-fA-F\s,]+$/.test(t)) { toast('HEX 发送已开启，输入框内容不是十六进制'); }
     }
     const cfg = readConfig();
+    const name = typedName();
     if (!cfg.path) { toast('未发现串口设备 · 先接入开发板或 USB 转串口，再点「刷新端口」'); return; }
     let tab = $('#tabs .tab.active');
-    const fresh = !tab;
+    const fromDraft = sessionDraft;
+    const known = devices.find(d => d.id === selDeviceId);
+    if (known && tab?.dataset.deviceId !== known.id) tab = tabs().find(t => t.dataset.deviceId === known.id);
+    let fresh = false;
     if (!tab) {
-      const known = devices.find(d => d.port === cfg.path);
-      tab = await addTab(known ? known.name : cfg.path, known || null, true);
-    }
-    const s = await comet.connect(cfg);
+      fresh = true;
+      tab = await addTab(name || known?.name || cfg.path, known, true);
+    } else if (tab.dataset.session !== sessionId) await activateTab(tab);
+    const s = await comet.connect(cfg, tab.dataset.session);
     // 空状态下连接失败：把刚建的标签撤掉，用户留在居中的连接设置上直接看到原因
-    if (s.error && fresh) await closeTab(tab, true);
-    applyStatus(s);
-    if (s.error) toast('连接失败：' + s.error);
+    const error = s.error || (!s.connected || s.sessionId !== tab.dataset.session ? '此会话未连接串口' : '');
+    if (error && fresh) await closeTab(tab, true);
+    if (error && fromDraft) enterEmpty(known);
+    applyStatus({ ...s, error });
+    if (error) toast('连接失败：' + error);
     else {
-      await bindDeviceToTab(tab, cfg);
+      await bindDeviceToTab(tab, cfg, name);
       toast('已连接 ' + cfg.path + ' ' + cfg.baudRate + ' · 会话已保存到设备栏');
     }
   }
@@ -560,7 +544,7 @@
     const raw = input.value.trim();
     if (!raw) { toast('先写点东西再发送吧'); return; }
     if (!sessionId) { toast('先打开一个会话'); return; }
-    if (!connected) { toast('端口未连接'); return; }
+    if (!ownsConnection()) { toast('此会话未连接串口'); return; }
     if (opts.hex) {
       const cleaned = raw.replace(/0x/gi, '').replace(/[^0-9a-f]/gi, '');
       if (!cleaned || cleaned.length % 2 !== 0) { toast('HEX 模式需要偶数个十六进制字符'); return; }
@@ -570,13 +554,14 @@
     input.value = '';
   }
 
-  /* ---------------- 主题 / 字体（保留原型 8 套） ---------------- */
+  /* ---------------- 主题 / 字体 ---------------- */
   const THEMES = [
     { id: 'comet-dark', name: 'Comet Dark', sub: '深色 · 冷蓝', tone: 'dark', v: { '--bg-0': '#0B0E1A', '--bg-1': '#101322', '--bg-2': '#161B2E', '--bg-3': '#1C2238', '--line': 'rgba(150,170,220,.09)', '--line-2': 'rgba(150,170,220,.17)', '--t1': '#C9D1E3', '--t2': '#8A93A8', '--t3': '#5C657C', '--acc': '#3B8CFF', '--acc-2': '#6AA5FF', '--acc-soft': 'rgba(59,140,255,.13)', '--ok': '#21B568', '--warn': '#FFD166', '--err': '#F25E61', '--rx': '#6FD3E8', '--tx': '#AC9CFF', '--sys': '#7C879F' } },
     { id: 'midnight', name: 'Midnight', sub: '深色 · 靛蓝', tone: 'dark', v: { '--bg-0': '#060812', '--bg-1': '#0A0D1C', '--bg-2': '#111529', '--bg-3': '#181D35', '--line': 'rgba(140,160,255,.10)', '--line-2': 'rgba(140,160,255,.20)', '--t1': '#CBD2EC', '--t2': '#8B92B5', '--t3': '#5B6288', '--acc': '#6E8BFF', '--acc-2': '#93A8FF', '--acc-soft': 'rgba(110,139,255,.15)', '--ok': '#2FC98A', '--warn': '#FFCF6B', '--err': '#FF6B7A', '--rx': '#7DE0F0', '--tx': '#B9A6FF', '--sys': '#7C84A8' } },
     { id: 'graphite', name: 'Graphite', sub: '深色 · 石墨灰', tone: 'dark', v: { '--bg-0': '#0D0E11', '--bg-1': '#121316', '--bg-2': '#191B20', '--bg-3': '#21242B', '--line': 'rgba(180,185,195,.10)', '--line-2': 'rgba(180,185,195,.19)', '--t1': '#D2D4D9', '--t2': '#8E9299', '--t3': '#62666D', '--acc': '#4CC9C0', '--acc-2': '#6FE0D7', '--acc-soft': 'rgba(76,201,192,.14)', '--ok': '#3FC98A', '--warn': '#E8C15A', '--err': '#E8685E', '--rx': '#6FD8D0', '--tx': '#A9B4C4', '--sys': '#7A7F87' } },
     { id: 'forest', name: 'Forest', sub: '深色 · 松绿', tone: 'dark', v: { '--bg-0': '#080D0A', '--bg-1': '#0C120E', '--bg-2': '#121A15', '--bg-3': '#18231C', '--line': 'rgba(140,200,160,.10)', '--line-2': 'rgba(140,200,160,.19)', '--t1': '#C6D6CB', '--t2': '#86A090', '--t3': '#5A7264', '--acc': '#35C27A', '--acc-2': '#5ADB9B', '--acc-soft': 'rgba(53,194,122,.14)', '--ok': '#35C27A', '--warn': '#E5C263', '--err': '#E06A5E', '--rx': '#7FD9AE', '--tx': '#B7C98E', '--sys': '#6F8378' } },
     { id: 'amber', name: 'Amber', sub: '深色 · 暖褐', tone: 'dark', v: { '--bg-0': '#0F0C08', '--bg-1': '#14100A', '--bg-2': '#1B1610', '--bg-3': '#241D15', '--line': 'rgba(220,190,150,.10)', '--line-2': 'rgba(220,190,150,.19)', '--t1': '#DDD2C2', '--t2': '#A2978A', '--t3': '#736A5E', '--acc': '#F0A24B', '--acc-2': '#FFBD75', '--acc-soft': 'rgba(240,162,75,.14)', '--ok': '#4FC08A', '--warn': '#F0C24B', '--err': '#E8694F', '--rx': '#F0B27A', '--tx': '#C9A6E8', '--sys': '#8A8072' } },
+    { id: 'homebrew', name: 'Homebrew', sub: '深色 · 终端绿', tone: 'dark', v: { '--bg-0': '#000000', '--bg-1': '#0C0C0C', '--bg-2': '#171717', '--bg-3': '#222822', '--line': 'rgba(109,192,109,.17)', '--line-2': 'rgba(109,192,109,.32)', '--t1': '#78EE78', '--t2': '#73BE73', '--t3': '#698C69', '--acc': '#00E600', '--acc-2': '#49F549', '--acc-soft': 'rgba(0,230,0,.13)', '--ok': '#26D926', '--warn': '#E5B52E', '--err': '#F06363', '--rx': '#00EE00', '--tx': '#63D7DD', '--sys': '#91BB91' } },
     { id: 'comet-light', name: 'Comet Light', sub: '浅色 · 冷蓝', tone: 'light', v: { '--bg-0': '#F2F5FB', '--bg-1': '#FFFFFF', '--bg-2': '#F6F8FD', '--bg-3': '#EAEFF8', '--line': 'rgba(30,55,100,.10)', '--line-2': 'rgba(30,55,100,.19)', '--t1': '#1B2437', '--t2': '#5A6580', '--t3': '#8791A6', '--acc': '#2F7CF6', '--acc-2': '#1F65DE', '--acc-soft': 'rgba(47,124,246,.10)', '--ok': '#1A9E5C', '--warn': '#B8860B', '--err': '#D9453F', '--rx': '#0A7286', '--tx': '#6F5BD0', '--sys': '#78839A' } },
     { id: 'paper', name: 'Paper', sub: '浅色 · 米白', tone: 'light', v: { '--bg-0': '#F7F4EC', '--bg-1': '#FFFDF8', '--bg-2': '#F3EEE3', '--bg-3': '#E9E2D3', '--line': 'rgba(90,70,40,.12)', '--line-2': 'rgba(90,70,40,.22)', '--t1': '#2B2418', '--t2': '#6B5F4C', '--t3': '#A09580', '--acc': '#B4622A', '--acc-2': '#8F4A1D', '--acc-soft': 'rgba(180,98,42,.11)', '--ok': '#3E8E5A', '--warn': '#A9761B', '--err': '#C24B3E', '--rx': '#236970', '--tx': '#74519B', '--sys': '#8A7E6B' } },
     { id: 'neon', name: 'Neon', sub: '深色 · 霓虹', tone: 'dark', v: { '--bg-0': '#05060A', '--bg-1': '#090B12', '--bg-2': '#0F121C', '--bg-3': '#161A28', '--line': 'rgba(255,120,180,.10)', '--line-2': 'rgba(255,120,180,.20)', '--t1': '#D8DDF0', '--t2': '#8B93B0', '--t3': '#5B6280', '--acc': '#FF4D8D', '--acc-2': '#FF7AAB', '--acc-soft': 'rgba(255,77,141,.14)', '--ok': '#2EE6A8', '--warn': '#FFD166', '--err': '#FF5470', '--rx': '#56E8FF', '--tx': '#C08BFF', '--sys': '#7A82A0' } }
@@ -648,6 +633,7 @@
   /* ---------------- 面板开合 ---------------- */
   function setNav(hidden, silent) {
     document.body.classList.toggle('nav-hidden', hidden);
+    document.body.classList.toggle('nav-visible', !hidden && !silent);
     $('#navToggle').title = hidden ? '打开左侧栏' : '隐藏左侧栏';
     if (!silent) { toast(hidden ? '左侧栏已隐藏' : '左侧栏已打开'); persist({ navHidden: hidden }); }
   }
@@ -672,17 +658,24 @@
 
   /** 串口配置表单全局只有一份节点：无会话时搬到主窗口正中，有会话时回到左侧「连接设置」 */
   function syncEmpty() {
-    const empty = !tabs().length;
+    const empty = sessionDraft || !tabs().length;
     document.body.classList.toggle('no-session', empty);
     const body = $('.settings-body');
     const host = empty ? $('#emptySlot') : $('.view-settings');
     if (body && host && body.parentElement !== host) host.appendChild(body);
   }
 
-  /** 最后一个会话被关闭：回到空状态，主窗口只剩连接设置 */
-  function enterEmpty() {
+  /** 显示新建会话表单；已打开的其他会话保留，可随时切回。 */
+  function enterEmpty(device) {
+    sessionDraft = true;
+    syncConnectionControls();
+    setNav(true, true);
     sessionId = null;
-    selDeviceId = null;
+    selDeviceId = device?.id ?? null;
+    $('.empty-title').textContent = device ? '串口会话配置' : '新建串口会话';
+    $('#emptyErr').textContent = '';
+    $('#emptyErr').classList.remove('on');
+    $$('#tabs .tab').forEach(tab => tab.classList.remove('active'));
     hideTabTip();
     $$('#log .ln').forEach(l => l.remove());
     renderHex([]);
@@ -694,21 +687,26 @@
     const metricVals = $$('.metrics .v');
     if (metricVals[2]) metricVals[2].innerHTML = '0.0<small>KB/s</small>';
     syncEmpty();
+    if (device) fillConfig(device);
     refreshDeviceActive();
     showView('devices');
     setTimeout(() => $('#fPort').focus(), 30);
   }
 
+  function startNewSession() {
+    if (connectionBusy) return;
+    enterEmpty();
+  }
+
   /** 打开串口配置：空状态下表单就在主窗口中央，此时保持设备栏可见并把焦点送过去 */
   function openSettings() {
-    document.body.classList.remove('nav-hidden');
-    if (!tabs().length) {
-      showView('devices');
+    if (sessionDraft) {
       $('#emptyState').scrollIntoView({ block: 'center' });
       $('#fPort').focus();
       toast('连接设置就在主窗口中央 · 选好参数点「连接」');
       return;
     }
+    setNav(false, true);
     showView('settings');
     toast('连接设置：选端口 / 波特率，再点「连接」或「断开」');
   }
@@ -732,11 +730,15 @@
 
   async function activateTab(tab) {
     if (!tab) return;
+    sessionDraft = false;
     $$('#tabs .tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
     hideTabTip();
     sessionId = tab.dataset.session;
+    syncConnectionControls();
     selDeviceId = tab.dataset.deviceId || null;
+    const device = devices.find(d => d.id === selDeviceId);
+    if (device) fillConfig(device);
     await comet.setActiveSession(sessionId);
     syncEmpty();
     const lines = await comet.getSessionLog(sessionId);
@@ -754,6 +756,7 @@
    * 返回新建的标签元素。
    */
   async function addTab(name, device, silent) {
+    sessionDraft = false;
     const label = name || ('新会话 ' + tabSeq);
     const hue = HUES[tabs().length % HUES.length];
     const sid = await comet.newSession(label);
@@ -782,16 +785,21 @@
   async function closeTab(tab, silent) {
     const all = tabs();
     const idx = all.indexOf(tab);
-    await comet.closeSession(tab.dataset.session);
+    try {
+      await comet.closeSession(tab.dataset.session);
+    } catch (err) {
+      toast('关闭会话失败：' + err.message);
+      return false;
+    }
     tab.remove();
     const rest = tabs();
     if (!rest.length) {
-      if (connected) applyStatus(await comet.disconnect());
       enterEmpty();
       if (!silent) toast('会话已全部关闭 · 主窗口显示连接设置');
-      return;
+      return true;
     }
     await activateTab(rest[Math.min(idx, rest.length - 1)]);
+    return true;
   }
 
   /* ---------------- 命令面板 ---------------- */
@@ -840,15 +848,17 @@
     });
     $('#addDev').title = '新建设备';
     $('#addDev').addEventListener('click', newDevice);
-    const saveDev = $('#saveDevBtn');
-    if (saveDev) saveDev.addEventListener('click', saveDeviceOnly);
-    $('#addBtn').addEventListener('click', () => addTab());
+    $('#addBtn').addEventListener('click', startNewSession);
     const secLabel = $$('.sec-label')[0];
     if (secLabel && secLabel.firstElementChild) secLabel.firstElementChild.textContent = '已保存会话';
     $('#refreshBtn').addEventListener('click', async () => {
       ports = await comet.listPorts();
       renderPorts();
       toast('端口已刷新 · 发现 ' + ports.length + ' 个');
+    });
+    const saveDev = $('#saveDevBtn');
+    if (saveDev) saveDev.addEventListener('click', () => {
+      runConnectionAction(saveDeviceOnly);
     });
 
     // 右侧栏 / 发送面板
@@ -862,16 +872,13 @@
 
     // 连接：顶部常驻按钮 / 状态栏 / 连接设置面板，三处等价入口
     $('#connectBtn').addEventListener('click', toggleConnect);
-    const qc = $('#quickConn');
-    if (qc) qc.addEventListener('click', toggleConnect);
-    $('#sbState').addEventListener('click', toggleConnect);
     const os = $('#openSettings');
     if (os) os.addEventListener('click', openSettings);
     $$('.tg').forEach(t => t.addEventListener('click', async () => {
       const on = !t.classList.contains('on');
       t.classList.toggle('on', on);
       try {
-        renderModem(await comet.setSignals({ [t.dataset.tg]: on }));
+        if (ownsConnection()) renderModem(await comet.setSignals({ [t.dataset.tg]: on }, sessionId));
       } catch (err) {
         t.classList.toggle('on', !on);
         toast('设置信号失败：' + err.message);
@@ -880,6 +887,7 @@
 
     // 标签
     $('#tabs').addEventListener('click', async e => {
+      if (connectionBusy) return;
       const x = e.target.closest('.x');
       if (x) {
         const tab = x.closest('.tab');
@@ -891,7 +899,7 @@
     });
     $('#tabs').addEventListener('mouseover', e => { const t = e.target.closest('.tab'); if (t && !e.target.closest('.x')) showTabTip(t); });
     $('#tabs').addEventListener('mouseout', e => { const t = e.target.closest('.tab'); if (t && !t.contains(e.relatedTarget)) hideTabTip(); });
-    $('#tabAdd').addEventListener('click', () => addTab());
+    $('#tabAdd').addEventListener('click', startNewSession);
 
     // 视图 / 过滤 / 选项
     $$('#viewSeg button').forEach(b => b.addEventListener('click', () => {
@@ -925,7 +933,7 @@
     $('#sendBtn').addEventListener('click', send);
     $('#sendInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
     $('#simBtn').addEventListener('click', async () => {
-      if (!connected) { toast('端口未连接'); return; }
+      if (!ownsConnection()) { toast('此会话未连接串口'); return; }
       // 合法的 F200 状态帧：AA 55 | 03 | 10 | 2C 01 7F 3C | CRC(FA)
       const r = await comet.send({ sessionId, text: 'AA 55 03 10 2C 01 7F 3C FA', hex: true, crlf: false, echo: false });
       toast(r.ok ? '已发送 F200 测试帧 · ' + r.bytes + ' B' : '发送失败：' + r.error);
@@ -990,11 +998,11 @@
 
   /* ---------------- 事件订阅 ---------------- */
   function subscribe() {
-    comet.on('serial:line', line => addLine(line.dir, line.text, line.ts));
+    comet.on('serial:line', line => { if (line.sessionId === sessionId) addLine(line.dir, line.text, line.ts); });
     comet.on('serial:stats', s => { renderStats(s); lastStats = { ...lastStats, ...s }; });
     comet.on('serial:frame', renderFrame);
-    comet.on('serial:modem', renderModem);
-    comet.on('serial:data', d => renderHex(d.rows));
+    comet.on('serial:modem', m => { if (ownsConnection()) renderModem(m); });
+    comet.on('serial:data', d => { if (d.sessionId === sessionId) renderHex(d.rows); });
     comet.on('serial:status', s => applyStatus(s));
     comet.on('serial:ports', list => { ports = list; renderPorts(); });
     comet.on('serial:error', msg => toast('串口错误：' + msg));

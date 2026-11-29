@@ -38,6 +38,7 @@ export interface ModemSignals {
 
 export interface ConnectionStatus {
   connected: boolean;
+  sessionId?: string;
   config: SerialConfig | null;
   mock: boolean;
   error?: string;
@@ -84,6 +85,11 @@ export interface DeviceRecord {
   name: string;
   port: string;
   baudRate: number;
+  dataBits?: SerialConfig['dataBits'];
+  stopBits?: SerialConfig['stopBits'];
+  flowControl?: SerialConfig['flowControl'];
+  dtr?: boolean;
+  rts?: boolean;
   chip: string;
   tag: string;
   parity: string;
@@ -151,11 +157,11 @@ export type EventChannel =
 /** contextBridge 暴露给 renderer 的白名单 API */
 export interface CometAPI {
   listPorts(): Promise<PortInfo[]>;
-  connect(config: SerialConfig): Promise<ConnectionStatus>;
-  disconnect(): Promise<ConnectionStatus>;
+  connect(config: SerialConfig, sessionId: string): Promise<ConnectionStatus>;
+  disconnect(sessionId: string): Promise<ConnectionStatus>;
   getStatus(): Promise<ConnectionStatus>;
   send(payload: SendPayload): Promise<SendResult>;
-  setSignals(signals: { dtr?: boolean; rts?: boolean }): Promise<ModemSignals>;
+  setSignals(signals: { dtr?: boolean; rts?: boolean }, sessionId: string): Promise<ModemSignals>;
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   getDevices(): Promise<DeviceRecord[]>;

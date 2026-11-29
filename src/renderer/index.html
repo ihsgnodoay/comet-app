@@ -114,7 +114,7 @@
 
 		/* titlebar */
 		.titlebar {
-			height: 46px;
+			height: 42px;
 			flex: none;
 			display: flex;
 			align-items: center;
@@ -137,18 +137,23 @@
 		}
 
 		.brand:hover .brand-mark {
-			background: rgba(59, 140, 255, .24)
+			background: color-mix(in srgb, currentColor 24%, transparent)
 		}
 
 		.brand-mark {
 			width: 34px;
 			height: 34px;
 			border-radius: 9px;
-			background: var(--acc-soft);
+			background: color-mix(in srgb, currentColor 12%, transparent);
 			display: flex;
 			align-items: center;
 			justify-content: center;
-			color: var(--acc)
+			color: var(--err);
+			transition: color .15s, background .15s
+		}
+
+		body.port-connected .brand-mark {
+			color: var(--ok)
 		}
 
 		.brand-mark svg {
@@ -178,8 +183,7 @@
 			display: flex;
 			align-items: center;
 			gap: 8px;
-			overflow: hidden;
-			-webkit-app-region: no-drag
+			overflow: hidden
 		}
 
 		.kbd {
@@ -231,8 +235,7 @@
 			align-items: stretch;
 			align-self: stretch;
 			margin-left: 6px;
-			flex: none;
-			-webkit-app-region: no-drag
+			flex: none
 		}
 
 		.win-ctl button {
@@ -1122,6 +1125,12 @@
 			background: var(--bg-2);
 			color: var(--err);
 			border-color: rgba(242, 94, 97, .35)
+		}
+
+		body[data-theme="homebrew"] .primary-btn:not(.connected),
+		body[data-theme="homebrew"] .send-btn,
+		body[data-theme="homebrew"] .opt.on .tick {
+			color: var(--bg-0)
 		}
 
 		.primary-btn svg {
@@ -2255,21 +2264,12 @@
 		}
 	</style>
 <style id="comet-app-region">
-.titlebar{-webkit-app-region:drag}
-.titlebar .brand,.titlebar .tabs-top,.titlebar .tb-actions,.titlebar .win-ctl,
-.titlebar .icon-btn,.titlebar .tab,.titlebar .tab-add{-webkit-app-region:no-drag}
+.titlebar,.rail{-webkit-app-region:drag}
+.titlebar button,.rail button,.rail-avatar{-webkit-app-region:no-drag}
 </style>
 <style id="comet-conn-ui">
-.conn-btn{height:30px;display:flex;align-items:center;gap:7px;padding:0 11px;border-radius:7px;border:1px solid rgba(150,170,220,.16);background:rgba(255,255,255,.055);color:var(--t2);font-family:var(--mono);font-size:11.5px;white-space:nowrap;cursor:pointer;transition:background .15s,border-color .15s,color .15s;margin-right:2px}
-.conn-btn:hover{background:rgba(255,255,255,.09);border-color:rgba(150,170,220,.28);color:var(--t1)}
-.conn-btn .cdot{width:7px;height:7px;border-radius:50%;background:var(--t3);flex:none}
-.conn-btn.on{color:var(--ok);border-color:rgba(33,181,104,.34);background:rgba(33,181,104,.10)}
-.conn-btn.on .cdot{background:var(--ok)}
-.conn-btn.on:hover{background:rgba(242,94,97,.12);border-color:rgba(242,94,97,.36);color:var(--err)}
-.conn-btn.on:hover .cdot{background:var(--err)}
-.conn-sep{width:1px;height:18px;background:var(--line);margin:0 3px;flex:none}
-#sbState{cursor:pointer}
-#sbState:hover{color:var(--t1)}
+body.no-session .nav{display:none}
+body.no-session.nav-visible .nav{display:flex}
 </style>
 <style id="comet-session-ui">
 .empty-state{display:none;flex:1;min-height:0;align-items:center;justify-content:center;padding:24px;background:var(--bg-1)}
@@ -2428,8 +2428,6 @@ body.no-session .settings-away{display:block}
 					</svg></button>
 			</div>
 			<div class="tb-actions">
-				<button class="conn-btn off" id="quickConn" title="连接 / 断开当前端口"><span class="cdot"></span><span class="conn-port">COM3</span><span class="conn-act">连接</span></button>
-				<div class="conn-sep"></div>
 				<button class="icon-btn on" id="inspBtn" title="隐藏右侧边栏"><svg class="i">
 						<use href="#i-panel" />
 					</svg></button>
@@ -2665,7 +2663,7 @@ body.no-session .settings-away{display:block}
 			<div class="empty-state" id="emptyState">
 				<div class="empty-card">
 					<div class="empty-title">新建串口会话</div>
-					<p class="empty-sub">填好参数点「连接」，或双击左侧已保存的会话直接连接。</p>
+					<p class="empty-sub">确认串口参数后，点击「连接端口」。</p>
 					<p class="empty-ports" id="emptyPorts"></p>
 					<div class="empty-slot" id="emptySlot"></div>
 					<p class="empty-err" id="emptyErr"></p>
