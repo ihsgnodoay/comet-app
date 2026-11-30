@@ -1,4 +1,4 @@
-<img width="1866" height="1023" alt="image" src="https://github.com/user-attachments/assets/d6c3ddc2-936e-45bd-a6c7-c4f9dca54185" />
+<img width="1823" height="1123" alt="image" src="https://github.com/user-attachments/assets/24e497f6-dcdb-404a-9de2-2fd87dfd6530" />
 
 ### 打包 Windows 版本
 
