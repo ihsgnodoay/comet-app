@@ -4,7 +4,8 @@
  * 每个顶部标签对应一个 session：独立日志、字节计数、速率、HEX 缓冲、帧统计。
  * 串口字节流在这里被拆成「文本行」与「HEX 转储」，帧解析由 FrameParser 负责。
  */
-import type { LogDirection, LogLine, SessionStats } from '../shared/types';
+import type { LogDirection, LogLine, ReceiveEncoding, SessionStats } from '../shared/types';
+import { SerialText } from './SerialText';
 
 const MAX_LINES = 5000;
 const MAX_HEX_BYTES = 64 * 1024;
@@ -25,7 +26,7 @@ interface Session {
   frameCount: number;
   frameErrors: number;
   hex: number[];
-  textBuf: string;
+  text?: SerialText;
   rxRecent: Sample[];
   txRecent: Sample[];
   rxSeries: number[];
@@ -66,7 +67,6 @@ export class SessionStore {
       frameCount: 0,
       frameErrors: 0,
       hex: [],
-      textBuf: '',
       rxRecent: [],
       txRecent: [],
       rxSeries: new Array(THROUGHPUT_POINTS).fill(0),
@@ -100,27 +100,29 @@ export class SessionStore {
     return line;
   }
 
-  /** 处理一段 RX 字节：统计 + HEX 缓冲 + 拆出可打印文本行 */
-  pushRx(sessionId: string, chunk: Buffer): LogLine[] {
+  resetReceiveText(sessionId: string, encoding?: ReceiveEncoding): void {
+    this.get(sessionId).text = new SerialText(encoding);
+  }
+
+  /** 记录原始 RX 字节；生产接收路径由帧解析器提供待解码的文本片段。 */
+  pushRx(sessionId: string, chunk: Buffer, decodeText = true): LogLine[] {
     const s = this.get(sessionId);
-    const out: LogLine[] = [];
     s.rxBytes += chunk.length;
     s.rxRecent.push({ t: Date.now(), n: chunk.length });
 
-    for (const b of chunk) {
-      s.hex.push(b);
-      if (b === 0x0d || b === 0x0a) {
-        if (s.textBuf.trim()) out.push(this.addLine(sessionId, 'rx', s.textBuf, s.textBuf.length));
-        s.textBuf = '';
-      } else if (b >= 0x20 && b < 0x7f) {
-        s.textBuf += String.fromCharCode(b);
-      } else if (b === 0x09) {
-        s.textBuf += '\t';
-      }
-      // 其余二进制字节只进 HEX 缓冲，不进文本行
-    }
+    for (const b of chunk) s.hex.push(b);
     if (s.hex.length > MAX_HEX_BYTES) s.hex.splice(0, s.hex.length - MAX_HEX_BYTES);
-    return out;
+    return decodeText ? this.pushReceiveText(sessionId, chunk) : [];
+  }
+
+  pushReceiveText(sessionId: string, chunk: Buffer): LogLine[] {
+    const s = this.get(sessionId);
+    s.text ??= new SerialText();
+    return s.text.push(chunk).map(line => this.addLine(sessionId, 'rx', line.text, line.bytes));
+  }
+
+  flushReceiveText(sessionId: string): LogLine[] {
+    return this.get(sessionId).text?.flush().map(line => this.addLine(sessionId, 'rx', line.text, line.bytes)) ?? [];
   }
 
   pushTx(sessionId: string, byteCount: number): void {
@@ -200,7 +202,7 @@ export class SessionStore {
     const s = this.get(sessionId);
     s.lines = [];
     s.hex = [];
-    s.textBuf = '';
+    s.text?.discard();
     s.rxBytes = 0;
     s.txBytes = 0;
     s.frameCount = 0;

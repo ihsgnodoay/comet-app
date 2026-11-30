@@ -17,6 +17,8 @@ export interface PortInfo {
   isMock?: boolean;
 }
 
+export type ReceiveEncoding = 'auto' | 'utf-8' | 'gb18030' | 'utf-16le' | 'utf-16be' | 'big5' | 'shift_jis' | 'windows-1252';
+
 export interface SerialConfig {
   path: string;
   baudRate: number;
@@ -24,6 +26,7 @@ export interface SerialConfig {
   stopBits: 1 | 1.5 | 2;
   parity: 'none' | 'odd' | 'even' | 'mark' | 'space';
   flowControl: 'none' | 'rtscts' | 'xonxoff';
+  receiveEncoding?: ReceiveEncoding;
   dtr: boolean;
   rts: boolean;
 }
@@ -88,6 +91,7 @@ export interface DeviceRecord {
   dataBits?: SerialConfig['dataBits'];
   stopBits?: SerialConfig['stopBits'];
   flowControl?: SerialConfig['flowControl'];
+  receiveEncoding?: ReceiveEncoding;
   dtr?: boolean;
   rts?: boolean;
   chip: string;

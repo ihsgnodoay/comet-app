@@ -71,8 +71,11 @@
       const key = (d === 'warn' || d === 'err') ? 'sys' : d;
       l.classList.toggle('hide', !filters[key]);
     });
-    $$('#log .ts').forEach(t => { t.style.display = showTs ? '' : 'none'; });
-    $$('#log .ln').forEach(l => { l.style.gridTemplateColumns = showTs ? '' : '0em 4em 1fr'; });
+  }
+
+  function syncTimestamps() {
+    $('#tsChip').classList.toggle('on', showTs);
+    $('#log').classList.toggle('timestamps-hidden', !showTs);
   }
 
   function renderSessionLog(lines) {
@@ -299,6 +302,7 @@
     if ($('#fName')) $('#fName').value = d.name || '';
     setSelect($('#fPort'), d.port);
     setSelect($('#fBaud'), d.baudRate);
+    setSelect($('#fReceiveEncoding'), d.receiveEncoding ?? 'auto');
     setSelect(sels[2], d.dataBits ?? 8);
     setSelect(sels[3], d.stopBits ?? 1);
     setSelect(sels[4], d.parity || 'None');
@@ -330,6 +334,7 @@
       dataBits: cfg.dataBits,
       stopBits: cfg.stopBits,
       flowControl: cfg.flowControl,
+      receiveEncoding: cfg.receiveEncoding,
       dtr: cfg.dtr,
       rts: cfg.rts,
       chip: ports.find(p => p.path === cfg.path)?.manufacturer || cfg.path,
@@ -423,6 +428,7 @@
     return {
       path: $('#fPort').value,
       baudRate: parseInt($('#fBaud').value, 10) || 115200,
+      receiveEncoding: $('#fReceiveEncoding').value,
       dataBits: parseInt(sels[2]?.value || '8', 10),
       stopBits: parseFloat(sels[3]?.value || '1'),
       parity: (sels[4]?.value || 'None').toLowerCase(),
@@ -916,7 +922,11 @@
       applyFilters();
       persist({ filters: { ...filters } });
     }));
-    $('#tsChip').addEventListener('click', e => { showTs = !showTs; e.currentTarget.classList.toggle('on', showTs); applyFilters(); persist({ showTs }); });
+    $('#tsChip').addEventListener('click', () => {
+      showTs = !showTs;
+      syncTimestamps();
+      persist({ showTs });
+    });
     $('#scrollChip').addEventListener('click', e => { autoScroll = !autoScroll; e.currentTarget.classList.toggle('on', autoScroll); persist({ autoScroll }); toast(autoScroll ? '自动滚动：开' : '自动滚动：关'); });
     $$('.opt').forEach(o => o.addEventListener('click', () => {
       o.classList.toggle('on');
@@ -1025,12 +1035,13 @@
     setNav(settings.navHidden || window.innerWidth <= 1320, true);
     setInsp(settings.inspHidden || window.innerWidth <= 1320, true);
     setSend(settings.sendHidden, true);
-    $('#tsChip').classList.toggle('on', showTs);
+    syncTimestamps();
     $('#scrollChip').classList.toggle('on', autoScroll);
     $$('.chip[data-filter]').forEach(c => c.classList.toggle('on', !!filters[c.dataset.filter]));
     $$('.opt').forEach(o => o.classList.toggle('on', !!opts[o.dataset.opt]));
     const baudSel = $$('.settings-body .sel select')[1];
     if (baudSel) baudSel.value = String(settings.serial.baudRate);
+    setSelect($('#fReceiveEncoding'), settings.serial.receiveEncoding ?? 'auto');
 
     // 清掉原型里的静态演示数据，界面从真实后端的干净状态开始
     $$('#log .ln').forEach(l => l.remove());

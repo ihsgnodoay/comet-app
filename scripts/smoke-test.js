@@ -92,6 +92,58 @@ check('RX 文本行拆分 + 字节统计 + HEX 转储', () => {
   assert.ok(s.hexRows(id).length > 0);
 });
 
+check('RX 编码自动识别与手动选择，逐字节拆包', () => {
+  const cases = [
+    [undefined, 'e4b8ade69687204f4b0d0a', '中文 OK'],
+    [undefined, 'efbbbfe4b8ade696870a', '中文'],
+    [undefined, 'd6d0cec4204f4b0d0a', '中文 OK'],
+    [undefined, 'd6d09439fc360a', '中😀'],
+    [undefined, 'fffe2d4e87650d000a00', '中文'],
+    [undefined, 'feff4e2d6587000a', '中文'],
+    [undefined, '4f004b0020002d4e87650a00', 'OK 中文'],
+    [undefined, '004f004b00204e2d6587000a', 'OK 中文'],
+    ['big5', 'a4a4a4e50a', '中文'],
+    ['shift_jis', '93fa967b0a', '日本'],
+    ['windows-1252', '436166e90a', 'Café'],
+    ['utf-8', '414242ff0a', 'ABB\\xFF'],
+    ['utf-8', 'e4b8adffe696870a', '中\\xFF文'],
+    ['gb18030', 'd6d0ffcec40a', '中\\xFF文'],
+    [undefined, '414242ff0a', 'ABB\\xFF']
+  ];
+  for (const [encoding, hex, expected] of cases) {
+    const s = new SessionStore();
+    const id = s.list()[0].id;
+    s.resetReceiveText(id, encoding);
+    const bytes = Buffer.from(hex, 'hex');
+    for (const byte of bytes) s.pushRx(id, Buffer.from([byte]));
+    assert.deepEqual(s.lines(id).map(line => line.text), [expected], hex);
+    assert.equal(s.stats(id).rxBytes, bytes.length);
+  }
+});
+
+check('RX 二进制帧与中文混传，保留原始 HEX 和末行', () => {
+  const s = new SessionStore();
+  const id = s.list()[0].id;
+  const frames = [];
+  const parser = new FrameParser(frame => frames.push(frame), text => s.pushReceiveText(id, text));
+  const packet = Buffer.concat([
+    Buffer.from('d6d0', 'hex'),
+    buildFrame(3, 10, [13, 0, 0xff, 0x7f]),
+    Buffer.from('cec4', 'hex')
+  ]);
+  for (const byte of packet) {
+    const chunk = Buffer.from([byte]);
+    s.pushRx(id, chunk, false);
+    parser.push(chunk);
+  }
+  assert.equal(s.lines(id).length, 0);
+  parser.flushText();
+  assert.deepEqual(s.flushReceiveText(id).map(line => line.text), ['中文']);
+  assert.equal(frames.length, 1);
+  assert.equal(frames[0].crcOk, true);
+  assert.equal(s.hexRows(id)[0].bytes.replace(/ /g, '').toLowerCase(), packet.toString('hex'));
+});
+
 check('TX 计数 / 帧统计 / 清空归零', () => {
   const s = new SessionStore();
   const id = s.list()[0].id;

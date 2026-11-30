@@ -57,8 +57,7 @@ function encodePayload(text: string, hex: boolean, crlf: boolean): Buffer {
 function handleData(b: Backend, chunk: Buffer): void {
   const id = b.serialSessionId;
   if (!id) return;
-  const lines = b.sessions.pushRx(id, chunk);
-  for (const line of lines) emitLine(b, line);
+  b.sessions.pushRx(id, chunk, false);
   b.frames.push(chunk);
   // 节流推送 HEX，避免高频串口把 IPC 打满
   scheduleHex(b, id);
@@ -111,6 +110,7 @@ export function registerIpc(b: Backend): void {
     b.serialSessionId = sessionId;
     b.frames.reset();
     try {
+      b.sessions.resetReceiveText(sessionId, config.receiveEncoding);
       await b.serial.connect(config);
       if (!b.serial.isOpen) throw new Error(b.serial.status().error || '端口未连接');
       b.settings.set({ serial: config });
@@ -267,7 +267,12 @@ export function registerIpc(b: Backend): void {
   const onData = (chunk: Buffer) => handleData(b, chunk);
   b.serial.on('data', onData);
   b.serial.on('status', () => {
-    if (!changingConnection && !b.serial.isOpen) b.serialSessionId = undefined;
+    const id = b.serialSessionId;
+    if (!b.serial.isOpen && id) {
+      b.frames.flushText();
+      for (const line of b.sessions.flushReceiveText(id)) emitLine(b, line);
+      if (!changingConnection) b.serialSessionId = undefined;
+    }
     emit(b, 'serial:status', combinedStatus(b));
   });
   b.serial.on('modem', signals => emit(b, 'serial:modem', signals));
@@ -283,6 +288,9 @@ export function registerIpc(b: Backend): void {
     if (id === b.activeSessionId) emit(b, 'serial:frame', frame);
     const summary = `F200 ${frame.typeName} · CRC ${frame.crcOk ? 'OK' : 'FAIL'} · seq=${frame.seq} · len=${frame.length} · ${frame.raw}`;
     emitLine(b, b.sessions.addLine(id, frame.crcOk ? 'sys' : 'warn', summary));
+  }, chunk => {
+    const id = b.serialSessionId;
+    if (id) for (const line of b.sessions.pushReceiveText(id, chunk)) emitLine(b, line);
   });
 
   // 每秒推送统计（字节数、速率、吞吐、运行时长、帧计数）

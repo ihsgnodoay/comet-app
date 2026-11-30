@@ -68,25 +68,21 @@ export class FrameParser {
   private buf: number[] = [];
   private readonly emit: (frame: FrameResult) => void;
 
-  constructor(emit: (frame: FrameResult) => void) {
+  constructor(emit: (frame: FrameResult) => void, private readonly emitText?: (chunk: Buffer) => void) {
     this.emit = emit;
   }
 
   /** 喂入一段字节，返回本次解析出的所有帧 */
   push(chunk: Buffer): FrameResult[] {
     for (const b of chunk) this.buf.push(b);
-    // 防止异常流把内存吃满
-    if (this.buf.length > 64 * 1024) this.buf.splice(0, this.buf.length - 1024);
-
     const found: FrameResult[] = [];
     for (;;) {
       const idx = this.findHeader();
       if (idx < 0) {
-        // 只保留最后一个可能是帧头的字节
-        if (this.buf.length > 1) this.buf.splice(0, this.buf.length - 1);
+        this.consumeText(this.buf.length - Number(this.buf.at(-1) === HEAD_A));
         break;
       }
-      if (idx > 0) this.buf.splice(0, idx);
+      this.consumeText(idx);
       if (this.buf.length < FRAME_LEN) break;
 
       const raw = this.buf.slice(0, FRAME_LEN);
@@ -108,9 +104,20 @@ export class FrameParser {
       };
       found.push(frame);
       this.emit(frame);
+      if (!crcOk) this.emitText?.(Buffer.from(raw));
       this.buf.splice(0, FRAME_LEN);
     }
     return found;
+  }
+
+  private consumeText(length: number): void {
+    if (!length) return;
+    const bytes = this.buf.splice(0, length);
+    this.emitText?.(Buffer.from(bytes));
+  }
+
+  flushText(): void {
+    this.consumeText(this.buf.length);
   }
 
   private findHeader(): number {
