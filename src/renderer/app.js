@@ -215,7 +215,7 @@
     });
   }
 
-  /** 设备栏 = 已保存的会话列表：单击选中，双击打开，× 随时删除 */
+  /** 设备栏显示已保存的串口配置和当前连接状态。 */
   function renderDevices() {
     const list = $('#devList');
     list.innerHTML = '';
@@ -242,8 +242,10 @@
       b.querySelector('.dev-name').textContent = d.name;
       b.querySelector('.dev-sub').textContent = d.port + ' · ' + d.baudRate + ' ' + framing;
       b.querySelector('.dev-tag').textContent = d.tag;
-      b.addEventListener('click', () => selectDevice(d));
-      b.addEventListener('dblclick', () => openDevice(d));
+      b.addEventListener('click', e => {
+        if (e.detail <= 1) openDevice(d);
+      });
+      b.addEventListener('dblclick', () => openDevice(d, true));
       const x = b.querySelector('.dev-x');
       x.addEventListener('click', e => { e.stopPropagation(); removeDevice(d); });
       x.addEventListener('dblclick', e => e.stopPropagation());
@@ -346,25 +348,18 @@
     return record;
   }
 
-  /** 单击：仅选中并填参数，不动任何标签 */
-  function selectDevice(d) {
-    selDeviceId = d.id;
-    refreshDeviceActive();
-    fillConfig(d);
-    toast('已选中 ' + d.name + ' · 双击打开会话');
-  }
-
-  function openDevice(d) {
-    return runConnectionAction(async () => {
-      const owner = tabs().find(t => t.dataset.deviceId === d.id && t.dataset.session === serialSessionId);
-      if (owner) {
-        await activateTab(owner);
-        setNav(false, true);
-        showView('devices');
-      } else {
-        enterEmpty(d);
-      }
-    });
+  function openDevice(d, showConfig = false) {
+    if (connectionBusy) return;
+    const owner = tabs().find(t => t.dataset.deviceId === d.id && t.dataset.session === serialSessionId);
+    if (!owner) {
+      if (!sessionDraft || selDeviceId !== d.id) enterEmpty(d);
+      return;
+    }
+    setNav(false, true);
+    showView(showConfig ? 'settings' : 'devices');
+    if (sessionId !== owner.dataset.session) {
+      return activateTab(owner).catch(err => toast('打开会话失败：' + err.message));
+    }
   }
 
   /** 删除设备栏里的会话：同时关闭它的标签；已连接的要再点一次确认 */
@@ -746,14 +741,17 @@
     $$('#tabs .tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
     hideTabTip();
-    sessionId = tab.dataset.session;
+    const id = tab.dataset.session;
+    sessionId = id;
     syncConnectionControls();
     selDeviceId = tab.dataset.deviceId || null;
     const device = devices.find(d => d.id === selDeviceId);
     if (device) fillConfig(device);
-    await comet.setActiveSession(sessionId);
     syncEmpty();
-    const lines = await comet.getSessionLog(sessionId);
+    await comet.setActiveSession(id);
+    if (sessionId !== id) return;
+    const lines = await comet.getSessionLog(id);
+    if (sessionId !== id) return;
     renderSessionLog(lines);
     refreshDeviceActive();
   }
@@ -816,7 +814,7 @@
 
   /* ---------------- 命令面板 ---------------- */
   const palItems = () => [
-    ...devices.map(d => ({ group: '会话', icon: 'i-chip', name: d.name, sub: d.port + ' · 双击设备栏可打开', act: () => selectDevice(d) })),
+    ...devices.map(d => ({ group: '会话', icon: 'i-chip', name: d.name, sub: d.port, act: () => openDevice(d) })),
     ...quickCmds.map(q => ({ group: '指令', icon: 'i-bolt', name: q.cmd, sub: q.label, act: () => fillCmd(q.cmd) })),
     { group: '操作', icon: 'i-link', name: '连接 / 断开端口', sub: 'Ctrl D', act: () => toggleConnect() },
     { group: '操作', icon: 'i-refresh', name: '刷新端口', sub: '', act: () => $('#refreshBtn').click() },
