@@ -1148,12 +1148,13 @@
 		}
 
 		.console-bar {
-			height: 38px;
+			min-height: 38px;
 			flex: none;
 			display: flex;
+			flex-wrap: wrap;
 			align-items: center;
-			gap: 8px;
-			padding: 0 18px;
+			gap: 4px 8px;
+			padding: 2px 18px;
 			border-bottom: 0;
 			background: transparent
 		}
@@ -1187,6 +1188,7 @@
 
 		.chip {
 			height: 24px;
+			white-space: nowrap;
 			padding: 0 9px;
 			border-radius: 5px;
 			border: 1px solid var(--line);
@@ -1319,6 +1321,10 @@
 			color: #00B400
 		}
 
+		body[data-theme="homebrew"] :is(.chip.on, .opt.on, .tg.on) {
+			border-color: var(--line-2)
+		}
+
 		.ln.hide {
 			display: none
 		}
@@ -1449,6 +1455,7 @@
 
 		.send-input input {
 			flex: 1;
+			min-width: 0;
 			background: none;
 			border: 0;
 			outline: none;
@@ -1644,6 +1651,11 @@
 			color: #0B0E1A;
 			font-weight: 600;
 			box-shadow: 0 1px 2px rgba(0, 0, 0, .3), 0 2px 7px rgba(0, 0, 0, .2)
+		}
+
+		body[data-theme="homebrew"] .insp-tabs button.on {
+			background: var(--bg-3);
+			color: var(--t1)
 		}
 
 		body[data-tone="light"] .insp-tabs {
@@ -2244,23 +2256,16 @@
 
 		@media(max-width:1320px) {
 			.inspector {
-				position: absolute;
-				right: 1px;
-				top: 4px;
-				bottom: 3px;
-				z-index: 45;
-				width: 272px;
-				box-shadow: -14px 0 36px rgba(0, 0, 0, .45)
+				width: clamp(196px, calc(17.15vw + 42px), 268px)
 			}
 
-			.nav {
-				position: absolute;
-				left: 1px;
-				top: 4px;
-				bottom: 3px;
-				z-index: 40;
-				width: 326px;
-				box-shadow: 14px 0 36px rgba(0, 0, 0, .45)
+			.sidebar {
+				width: clamp(176px, calc(21vw - 13px), 264px);
+				flex-basis: auto
+			}
+
+			.side-foot {
+				padding-inline: 8px
 			}
 		}
 
