@@ -107,7 +107,24 @@ export class SerialText {
     let i = this.checked;
     for (; i + step <= data.length; i += step) {
       const code = !wide ? data[i] : this.encoding === 'utf-16le' ? data.readUInt16LE(i) : data.readUInt16BE(i);
-      if (code !== 10 && code !== 13) continue;
+      if (code === 13) {
+        const next = i + step <= data.length - step
+          ? (!wide ? data[i + step] : this.encoding === 'utf-16le' ? data.readUInt16LE(i + step) : data.readUInt16BE(i + step))
+          : undefined;
+        if (next === undefined && !flush) break;
+        if (next === 10) {
+          this.appendLine(data.subarray(start, i), lines);
+          start = i + step * 2;
+          i += step;
+        } else if (next === undefined) {
+          this.appendLine(data.subarray(start, i), lines);
+          start = i + step;
+        } else {
+          start = i + step;
+        }
+        continue;
+      }
+      if (code !== 10) continue;
       this.appendLine(data.subarray(start, i), lines);
       start = i + step;
     }

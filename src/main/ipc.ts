@@ -20,13 +20,14 @@ import type {
 } from '../shared/types';
 
 export interface Backend {
+  /** 端口枚举服务；实际连接按会话创建独立服务进程。 */
   serial: SerialService;
+  serials: Map<string, SerialService>;
   sessions: SessionStore;
   settings: SettingsStore;
-  frames: FrameParser;
+  frames: Map<string, FrameParser>;
   win: BrowserWindow | null;
   activeSessionId: string;
-  serialSessionId?: string;
 }
 
 function emit<T>(b: Backend, channel: string, payload: T): void {
@@ -37,9 +38,17 @@ function emitLine(b: Backend, line: LogLine): void {
   emit(b, 'serial:line', line);
 }
 
-function combinedStatus(b: Backend): ConnectionStatus {
-  const status = b.serial.status();
-  return { ...status, mock: false, sessionId: status.connected ? b.serialSessionId : undefined };
+function sessionStatus(b: Backend, sessionId: string, error?: string): ConnectionStatus {
+  const status = b.serials.get(sessionId)?.status() ?? {
+    connected: false,
+    config: null,
+    mock: false
+  };
+  return { ...status, sessionId, error: error ?? status.error };
+}
+
+function portKey(path: string): string {
+  return process.platform === 'win32' ? path.toUpperCase() : path;
 }
 
 function encodePayload(text: string, hex: boolean, crlf: boolean): Buffer {
@@ -54,26 +63,24 @@ function encodePayload(text: string, hex: boolean, crlf: boolean): Buffer {
 }
 
 /** 把一段 RX 字节流分发到：文本日志 / HEX / 帧解析 / 统计 */
-function handleData(b: Backend, chunk: Buffer): void {
-  const id = b.serialSessionId;
-  if (!id) return;
-  b.sessions.pushRx(id, chunk, false);
-  b.frames.push(chunk);
+function handleData(b: Backend, sessionId: string, chunk: Buffer): void {
+  b.sessions.pushRx(sessionId, chunk, false);
+  b.frames.get(sessionId)?.push(chunk);
   // 节流推送 HEX，避免高频串口把 IPC 打满
-  scheduleHex(b, id);
+  scheduleHex(b, sessionId);
 }
 
-let hexTimer: NodeJS.Timeout | null = null;
+const hexTimers = new Map<string, NodeJS.Timeout>();
 function scheduleHex(b: Backend, sessionId: string): void {
-  if (hexTimer) return;
-  hexTimer = setTimeout(() => {
-    hexTimer = null;
-    if (sessionId !== b.serialSessionId) return;
+  if (hexTimers.has(sessionId)) return;
+  const timer = setTimeout(() => {
+    hexTimers.delete(sessionId);
     emit(b, 'serial:data', {
       sessionId,
       rows: b.sessions.hexRows(sessionId, 64)
     });
   }, 120);
+  hexTimers.set(sessionId, timer);
 }
 
 async function allPorts(b: Backend): Promise<PortInfo[]> {
@@ -91,28 +98,77 @@ export function pushPorts(b: Backend): void {
 }
 
 export function registerIpc(b: Backend): void {
-  let changingConnection = false;
-  const busy = () => ({ ...combinedStatus(b), error: '串口操作正在进行，请稍后重试' });
+  const changingConnections = new Set<string>();
+  const reservedPorts = new Map<string, string>();
+  const portsBySession = new Map<string, string>();
+  const busy = (sessionId: string) => sessionStatus(b, sessionId, '串口操作正在进行，请稍后重试');
+
+  function bindService(sessionId: string, service: SerialService): void {
+    service.on('data', (chunk: Buffer) => handleData(b, sessionId, chunk));
+    service.on('status', () => {
+      if (!service.isOpen) {
+        const portKey = portsBySession.get(sessionId);
+        if (portKey && reservedPorts.get(portKey) === sessionId) reservedPorts.delete(portKey);
+        portsBySession.delete(sessionId);
+        b.frames.get(sessionId)?.flushText();
+        for (const line of b.sessions.flushReceiveText(sessionId)) emitLine(b, line);
+      }
+      emit(b, 'serial:status', sessionStatus(b, sessionId));
+    });
+    service.on('modem', signals => emit(b, 'serial:modem', { ...signals, sessionId }));
+    service.on('error', (msg: string) => {
+      emit(b, 'serial:error', msg);
+      emitLine(b, b.sessions.addLine(sessionId, 'err', '串口错误：' + msg));
+    });
+    b.frames.set(sessionId, new FrameParser(frame => {
+      b.sessions.noteFrame(sessionId, frame.crcOk);
+      if (sessionId === b.activeSessionId) emit(b, 'serial:frame', frame);
+      const summary = `F200 ${frame.typeName} · CRC ${frame.crcOk ? 'OK' : 'FAIL'} · seq=${frame.seq} · len=${frame.length} · ${frame.raw}`;
+      emitLine(b, b.sessions.addLine(sessionId, frame.crcOk ? 'sys' : 'warn', summary));
+    }, chunk => {
+      for (const line of b.sessions.pushReceiveText(sessionId, chunk)) emitLine(b, line);
+    }));
+  }
+
+  function serviceFor(sessionId: string): SerialService {
+    let service = b.serials.get(sessionId);
+    if (!service) {
+      service = new SerialService();
+      b.serials.set(sessionId, service);
+      bindService(sessionId, service);
+    }
+    return service;
+  }
+
   /* ---------- 串口 ---------- */
 
   ipcMain.handle('serial:list', (): Promise<PortInfo[]> => allPorts(b));
 
   ipcMain.handle('serial:connect', async (_e, config: SerialConfig, sessionId: string): Promise<ConnectionStatus> => {
-    if (changingConnection) return busy();
+    if (changingConnections.has(sessionId)) return busy(sessionId);
     if (!b.sessions.list().some(session => session.id === sessionId)) {
-      return { ...combinedStatus(b), error: '串口会话不存在' };
+      return sessionStatus(b, sessionId, '串口会话不存在');
     }
-    if (b.serial.isOpen) {
-      return b.serialSessionId === sessionId ? combinedStatus(b)
-        : { ...combinedStatus(b), error: `${b.serial.status().path} 已由其他会话连接，请先断开` };
+    const key = portKey(config.path);
+    const portOwner = reservedPorts.get(key);
+    if (portOwner && portOwner !== sessionId) {
+      const ownerStatus = sessionStatus(b, portOwner);
+      return sessionStatus(b, sessionId, `${ownerStatus.config?.path ?? config.path} 已由其他会话连接，请先断开`);
     }
-    changingConnection = true;
-    b.serialSessionId = sessionId;
-    b.frames.reset();
+    const service = serviceFor(sessionId);
+    if (service.isOpen) {
+      const currentPath = service.status().path;
+      return currentPath && portKey(currentPath) === key
+        ? sessionStatus(b, sessionId)
+        : sessionStatus(b, sessionId, '此会话已连接其他串口，请先断开');
+    }
+    changingConnections.add(sessionId);
+    reservedPorts.set(key, sessionId);
+    portsBySession.set(sessionId, key);
     try {
       b.sessions.resetReceiveText(sessionId, config.receiveEncoding);
-      await b.serial.connect(config);
-      if (!b.serial.isOpen) throw new Error(b.serial.status().error || '端口未连接');
+      await service.connect(config);
+      if (!service.isOpen) throw new Error(service.status().error || '端口未连接');
       b.settings.set({ serial: config });
       const line = b.sessions.addLine(
         sessionId,
@@ -121,8 +177,8 @@ export function registerIpc(b: Backend): void {
       );
       emitLine(b, line);
       pushPorts(b);
-      emit(b, 'serial:status', combinedStatus(b));
-      return combinedStatus(b);
+      emit(b, 'serial:status', sessionStatus(b, sessionId));
+      return sessionStatus(b, sessionId);
     } catch (err) {
       const msg = (err as Error).message;
       const message = /access denied|ebusy/i.test(msg)
@@ -130,45 +186,55 @@ export function registerIpc(b: Backend): void {
         : msg;
       emit(b, 'serial:error', message);
       emitLine(b, b.sessions.addLine(sessionId, 'err', '连接失败：' + message));
-      return { ...combinedStatus(b), error: message };
+      return sessionStatus(b, sessionId, message);
     } finally {
-      changingConnection = false;
-      if (!b.serial.isOpen) b.serialSessionId = undefined;
+      changingConnections.delete(sessionId);
+      if (!service.isOpen) {
+        if (reservedPorts.get(key) === sessionId) reservedPorts.delete(key);
+        portsBySession.delete(sessionId);
+      }
     }
   });
 
   async function disconnectSession(sessionId: string): Promise<ConnectionStatus> {
-    if (changingConnection) return busy();
-    if (!b.serial.isOpen || b.serialSessionId !== sessionId) {
-      return { ...combinedStatus(b), error: '此会话未连接串口' };
+    const service = b.serials.get(sessionId);
+    if (changingConnections.has(sessionId)) return busy(sessionId);
+    if (!service?.isOpen) {
+      return sessionStatus(b, sessionId, '此会话未连接串口');
     }
-    changingConnection = true;
+    changingConnections.add(sessionId);
     try {
-      const disconnected = await b.serial.disconnect();
+      const currentPath = service.status().path;
+      const key = currentPath ? portKey(currentPath) : undefined;
+      const disconnected = await service.disconnect();
+      if (!service.isOpen) {
+        if (key && reservedPorts.get(key) === sessionId) reservedPorts.delete(key);
+        portsBySession.delete(sessionId);
+      }
       if (disconnected.error) {
         emitLine(b, b.sessions.addLine(sessionId, 'err', '断开失败：' + disconnected.error));
       } else {
         emitLine(b, b.sessions.addLine(sessionId, 'sys', '已断开端口'));
       }
-      const s = { ...combinedStatus(b), error: disconnected.error };
+      const s = sessionStatus(b, sessionId, disconnected.error);
       emit(b, 'serial:status', s);
       return s;
     } finally {
-      changingConnection = false;
-      if (!b.serial.isOpen) b.serialSessionId = undefined;
+      changingConnections.delete(sessionId);
     }
   }
   ipcMain.handle('serial:disconnect', (_e, sessionId: string) => disconnectSession(sessionId));
 
-  ipcMain.handle('serial:status', (): ConnectionStatus => combinedStatus(b));
+  ipcMain.handle('serial:status', (): ConnectionStatus => sessionStatus(b, b.activeSessionId));
 
   ipcMain.handle('serial:send', async (_e, payload: SendPayload) => {
-    if (changingConnection || !b.serial.isOpen || payload.sessionId !== b.serialSessionId) {
+    const service = b.serials.get(payload.sessionId);
+    if (changingConnections.has(payload.sessionId) || !service?.isOpen) {
       return { ok: false, bytes: 0, error: '此会话未连接串口或串口操作正在进行' };
     }
     try {
       const buf = encodePayload(payload.text, payload.hex, payload.crlf);
-      await b.serial.write(buf);
+      await service.write(buf);
       b.sessions.pushTx(payload.sessionId || b.activeSessionId, buf.length);
       const display = payload.hex
         ? buf.toString('hex').toUpperCase().replace(/(..)(?=.)/g, '$1 ')
@@ -186,10 +252,11 @@ export function registerIpc(b: Backend): void {
   });
 
   ipcMain.handle('serial:signals', (_e, next: { dtr?: boolean; rts?: boolean }, sessionId: string) => {
-    if (changingConnection || !b.serial.isOpen || sessionId !== b.serialSessionId) {
+    const service = b.serials.get(sessionId);
+    if (changingConnections.has(sessionId) || !service?.isOpen) {
       throw new Error('此会话未连接串口或串口操作正在进行');
     }
-    return b.serial.setSignals(next);
+    return service.setSignals(next);
   });
 
   /* ---------- 配置 ---------- */
@@ -206,13 +273,23 @@ export function registerIpc(b: Backend): void {
 
   ipcMain.handle('session:new', (_e, name: string) => b.sessions.create(name));
   ipcMain.handle('session:close', async (_e, id: string) => {
-    if (id === b.serialSessionId) {
-      if (changingConnection) throw new Error('串口操作正在进行，请稍后重试');
-      if (b.serial.isOpen) {
-        const status = await disconnectSession(id);
-        if (status.error) throw new Error(status.error);
-      }
+    if (changingConnections.has(id)) throw new Error('串口操作正在进行，请稍后重试');
+    if (b.serials.get(id)?.isOpen) {
+      const status = await disconnectSession(id);
+      if (status.error) throw new Error(status.error);
     }
+    const service = b.serials.get(id);
+    if (service) {
+      await service.shutdown();
+      b.serials.delete(id);
+    }
+    const key = portsBySession.get(id);
+    if (key && reservedPorts.get(key) === id) reservedPorts.delete(key);
+    portsBySession.delete(id);
+    const timer = hexTimers.get(id);
+    if (timer) clearTimeout(timer);
+    hexTimers.delete(id);
+    b.frames.delete(id);
     b.sessions.remove(id);
     if (b.activeSessionId === id) b.activeSessionId = b.sessions.list()[0]?.id ?? b.sessions.create('会话');
   });
@@ -221,11 +298,12 @@ export function registerIpc(b: Backend): void {
     b.activeSessionId = id;
     emit(b, 'serial:stats', b.sessions.stats(id));
     emit(b, 'serial:data', { sessionId: id, rows: b.sessions.hexRows(id, 64) });
+    emit(b, 'serial:status', sessionStatus(b, id));
   });
   ipcMain.handle('session:log', (_e, id: string) => b.sessions.lines(id));
   ipcMain.handle('session:clear', (_e, id: string) => {
     b.sessions.clear(id);
-    if (id === b.serialSessionId) b.frames.reset();
+    b.frames.get(id)?.reset();
   });
 
   /* ---------- 文件 / 剪贴板 / 窗口 ---------- */
@@ -263,35 +341,6 @@ export function registerIpc(b: Backend): void {
   ipcMain.handle('win:close', () => b.win?.close());
 
   /* ---------- 事件绑定 ---------- */
-
-  const onData = (chunk: Buffer) => handleData(b, chunk);
-  b.serial.on('data', onData);
-  b.serial.on('status', () => {
-    const id = b.serialSessionId;
-    if (!b.serial.isOpen && id) {
-      b.frames.flushText();
-      for (const line of b.sessions.flushReceiveText(id)) emitLine(b, line);
-      if (!changingConnection) b.serialSessionId = undefined;
-    }
-    emit(b, 'serial:status', combinedStatus(b));
-  });
-  b.serial.on('modem', signals => emit(b, 'serial:modem', signals));
-  b.serial.on('error', msg => {
-    emit(b, 'serial:error', msg);
-    emitLine(b, b.sessions.addLine(b.serialSessionId || b.activeSessionId, 'err', '串口错误：' + msg));
-  });
-
-  b.frames = new FrameParser(frame => {
-    const id = b.serialSessionId;
-    if (!id) return;
-    b.sessions.noteFrame(id, frame.crcOk);
-    if (id === b.activeSessionId) emit(b, 'serial:frame', frame);
-    const summary = `F200 ${frame.typeName} · CRC ${frame.crcOk ? 'OK' : 'FAIL'} · seq=${frame.seq} · len=${frame.length} · ${frame.raw}`;
-    emitLine(b, b.sessions.addLine(id, frame.crcOk ? 'sys' : 'warn', summary));
-  }, chunk => {
-    const id = b.serialSessionId;
-    if (id) for (const line of b.sessions.pushReceiveText(id, chunk)) emitLine(b, line);
-  });
 
   // 每秒推送统计（字节数、速率、吞吐、运行时长、帧计数）
   setInterval(() => {

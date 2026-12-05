@@ -863,6 +863,32 @@
 			transition: opacity .15s, background .15s, color .15s
 		}
 
+		.tab .tab-split {
+			flex: none;
+			display: flex;
+			align-items: center;
+			padding: 3px;
+			border-radius: 4px;
+			color: rgba(190, 203, 228, .55);
+			opacity: 0;
+			transition: opacity .15s, background .15s, color .15s
+		}
+
+		.tab:hover .tab-split,
+		.tab.active .tab-split {
+			opacity: 1
+		}
+
+		.tab .tab-split:hover {
+			background: var(--acc-soft);
+			color: var(--acc)
+		}
+
+		.tab .tab-split svg {
+			width: 12px;
+			height: 12px
+		}
+
 		.tab:hover .x,
 		.tab.active .x {
 			opacity: 1
@@ -1147,6 +1173,108 @@
 			background: transparent
 		}
 
+		.split-workspace,
+		.split-group {
+			display: flex;
+			flex: 1;
+			min-width: 0;
+			min-height: 0;
+			overflow: hidden
+		}
+
+		.split-group.horizontal {
+			flex-direction: row
+		}
+
+		.split-group.vertical {
+			flex-direction: column
+		}
+
+		.session-pane {
+			position: relative;
+			display: flex;
+			flex: 1 1 0;
+			flex-direction: column;
+			min-width: 0;
+			min-height: 0;
+			background: var(--bg-1)
+		}
+
+		.split-group.horizontal > :not(:first-child) {
+			border-left: 1px solid var(--line)
+		}
+
+		.split-group.vertical > :not(:first-child) {
+			border-top: 1px solid var(--line)
+		}
+
+		.session-pane.focused {
+			box-shadow: inset 0 0 0 1px var(--acc-soft)
+		}
+
+		.pane-head {
+			height: 29px;
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 7px;
+			padding: 0 10px;
+			border-bottom: 1px solid var(--line);
+			color: var(--t2);
+			font-size: 11px;
+			cursor: pointer
+		}
+
+		.pane-head:hover {
+			color: var(--t1);
+			background: var(--bg-2)
+		}
+
+		.pane-dot {
+			width: 6px;
+			height: 6px;
+			border-radius: 50%;
+			background: var(--t3);
+			flex: none
+		}
+
+		.pane-dot.ok {
+			background: var(--ok);
+			box-shadow: 0 0 0 2px rgba(33, 181, 104, .13)
+		}
+
+		.pane-name {
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap
+		}
+
+		.pane-port {
+			margin-left: auto;
+			font-family: var(--mono);
+			font-size: 10px;
+			color: var(--t3)
+		}
+
+		.pane-close {
+			width: 20px;
+			height: 20px;
+			display: grid;
+			place-items: center;
+			border-radius: 4px;
+			color: var(--t3)
+		}
+
+		.pane-close:hover {
+			color: var(--t1);
+			background: var(--bg-3)
+		}
+
+		.pane-close svg {
+			width: 12px;
+			height: 12px
+		}
+
 		.console-bar {
 			min-height: 38px;
 			flex: none;
@@ -1238,15 +1366,15 @@
 			padding: 6px 18px 24px;
 			font-family: var(--log-font);
 			font-size: var(--log-size);
-			line-height: 1.85;
+			line-height: 1.4;
 			background: transparent
 		}
 
 		.ln {
 			display: grid;
-			grid-template-columns: 7.7em 4em 1fr;
+			grid-template-columns: 7.7em 2.4em 1fr;
 			align-items: baseline;
-			gap: 10px;
+			column-gap: 4px;
 			padding: 1px 6px;
 			border-radius: 4px;
 			white-space: pre-wrap;
@@ -1262,7 +1390,7 @@
 		}
 
 		.log.timestamps-hidden .ln {
-			grid-template-columns: 4em 1fr
+			grid-template-columns: 2.4em 1fr
 		}
 
 		.log.timestamps-hidden .ln .ts {
@@ -2319,6 +2447,12 @@ body.no-session .settings-away{display:block}
 .dev-x.arm{background:rgba(242,94,97,.16);color:var(--err)}
 .dev-x svg{width:12px;height:12px}
 .dev-empty{margin:10px 8px;padding:14px 12px;border:1px dashed var(--line-2);border-radius:8px;font-size:11.5px;line-height:1.7;color:var(--t3)}
+
+.tab-context-menu{position:fixed;z-index:90;min-width:172px;padding:5px;background:var(--bg-2);border:1px solid var(--line-2);border-radius:7px;box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.tab-context-menu[hidden]{display:none}
+.tab-context-menu button{display:flex;width:100%;align-items:center;gap:9px;padding:7px 9px;border-radius:4px;text-align:left;color:var(--t2);font-size:11.5px}
+.tab-context-menu button:hover{background:var(--acc-soft);color:var(--t1)}
+.tab-context-menu svg{width:14px;height:14px;color:var(--t3)}
 </style>
 </head>
 
@@ -2740,6 +2874,14 @@ body.no-session .settings-away{display:block}
 						</div>
 					</div>
 
+					<div class="split-workspace" id="splitWorkspace">
+						<div class="session-pane focused" id="sessionPane" data-session="">
+							<div class="pane-head">
+								<span class="pane-dot"></span>
+								<span class="pane-name">会话日志</span>
+								<span class="pane-port"></span>
+								<button class="pane-close" title="关闭分栏" aria-label="关闭分栏"><svg class="i"><use href="#i-x" /></svg></button>
+							</div>
 					<div class="log" id="log">
 						<div class="ln" data-dir="sys"><span class="ts">22:04:11.032</span><span
 								class="dir sys">SYS</span><span class="msg">已连接 COM3 · 115200 8N1 · DTR=ON
@@ -2807,6 +2949,8 @@ body.no-session .settings-away{display:block}
 						<div class="hexrow"><span class="off">0070</span><span class="bytes">79 3D 34 38 2E 32 25 2C 20
 								70 70 6D 3D
 								2B 31 32</span><span class="ascii">y=48.2%, ppm=+12</span></div>
+					</div>
+						</div>
 					</div>
 				</section>
 
@@ -2984,6 +3128,13 @@ body.no-session .settings-away{display:block}
 	<div class="toast" id="toast"><svg class="i">
 			<use href="#i-check" />
 		</svg><span id="toastText">已复制</span></div>
+
+	<div class="tab-context-menu" id="tabContextMenu" role="menu" hidden>
+		<button data-split-direction="right" role="menuitem"><svg class="i"><use href="#i-split" /></svg>向右分栏显示</button>
+		<button data-split-direction="down" role="menuitem"><svg class="i"><use href="#i-panel-bottom" /></svg>向下分栏显示</button>
+		<button data-split-direction="left" role="menuitem"><svg class="i"><use href="#i-split" /></svg>向左分栏显示</button>
+		<button data-split-direction="up" role="menuitem"><svg class="i"><use href="#i-panel-bottom" /></svg>向上分栏显示</button>
+	</div>
 
 	<script src="./app.js"></script>
 </body>

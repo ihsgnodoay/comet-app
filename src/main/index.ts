@@ -7,7 +7,6 @@ import { app, BrowserWindow, Menu } from 'electron';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { FrameParser } from './FrameParser';
 import { SerialService } from './SerialService';
 import { SessionStore } from './SessionStore';
 import { SettingsStore } from './SettingsStore';
@@ -95,9 +94,10 @@ app.whenReady().then(() => {
 
   backend = {
     serial,
+    serials: new Map(),
     sessions,
     settings,
-    frames: new FrameParser(() => undefined), // registerIpc 里会替换成真正的回调
+    frames: new Map(),
     win: null,
     activeSessionId: sessions.list()[0].id
   };
@@ -117,11 +117,56 @@ app.whenReady().then(() => {
       let parsed = {
         noQuickConnect: false,
         selectionState: false,
-        navToggleWorks: false
+        navToggleWorks: false,
+        splitWorks: false
       };
       try {
         const r = await win?.webContents.executeJavaScript(
-          'JSON.stringify({done: window.__cometBootDone === true, err: String(window.__cometBootError || ""), comet: typeof window.comet, tabs: document.querySelectorAll("#tabs .tab").length, noSession: document.body.classList.contains("no-session"), emptyShown: getComputedStyle(document.getElementById("emptyState")).display, formInCenter: !!document.querySelector("#emptySlot .settings-body"), consoleHidden: getComputedStyle(document.querySelector(".console")).display, devItems: document.querySelectorAll("#devList .dev").length, devX: document.querySelectorAll("#devList .dev-x").length, portOptions: document.querySelectorAll("#fPort option").length, noPortHint: (function(){var e=document.getElementById("emptyPorts"); return e ? e.classList.contains("on") + "|" + e.textContent.slice(0,12) : "missing";})(), noQuickConnect: !document.getElementById("quickConn"), selectionState: document.getElementById("stateText").textContent === "SELECT PORT", navToggleWorks: (function(){var n=document.querySelector(".nav"), b=document.getElementById("navToggle"); b.click(); var open=getComputedStyle(n).display !== "none"; b.click(); return open && getComputedStyle(n).display === "none";})(), settingsBtn: !!document.getElementById("openSettings")})'
+          `(async () => {
+            const result = {
+              done: window.__cometBootDone === true,
+              err: String(window.__cometBootError || ""),
+              tabs: document.querySelectorAll("#tabs .tab").length,
+              noQuickConnect: !document.getElementById("quickConn"),
+              selectionState: document.getElementById("stateText").textContent === "SELECT PORT",
+              navToggleWorks: (() => {
+                const nav = document.querySelector(".nav");
+                const button = document.getElementById("navToggle");
+                button.click();
+                const open = getComputedStyle(nav).display !== "none";
+                button.click();
+                return open && getComputedStyle(nav).display === "none";
+              })(),
+              settingsBtn: !!document.getElementById("openSettings")
+            };
+            const wait = () => new Promise(resolve => setTimeout(resolve, 60));
+            const makeTab = async name => {
+              const session = await window.comet.newSession(name);
+              const tab = document.createElement("button");
+              tab.className = "tab";
+              tab.dataset.session = session;
+              tab.dataset.full = name;
+              tab.innerHTML = '<span class="tab-ico"><svg class="i"><use href="#i-terminal"></use></svg><span class="dot"></span></span><span class="tab-name"></span><span class="tab-split"></span><span class="x"></span>';
+              tab.querySelector(".tab-name").textContent = name;
+              document.getElementById("tabs").insertBefore(tab, document.getElementById("tabAdd"));
+              return tab;
+            };
+            const first = await makeTab("Split A");
+            first.click();
+            await wait();
+            const second = await makeTab("Split B");
+            second.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+            document.querySelector('#tabContextMenu [data-split-direction="right"]').click();
+            await wait();
+            const third = await makeTab("Split C");
+            third.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+            document.querySelector('#tabContextMenu [data-split-direction="down"]').click();
+            await wait();
+            result.splitWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 3 &&
+              !!document.querySelector("#splitWorkspace .split-group.horizontal") &&
+              !!document.querySelector("#splitWorkspace .split-group.vertical");
+            return JSON.stringify(result);
+          })()`
         );
         diag('[executeJavaScript] ' + r);
         const result = JSON.parse(r as string) as {
@@ -129,6 +174,7 @@ app.whenReady().then(() => {
           noQuickConnect: boolean;
           selectionState: boolean;
           navToggleWorks: boolean;
+          splitWorks: boolean;
         };
         parsed = result;
         bootDone = result.done === true;
@@ -151,6 +197,10 @@ app.whenReady().then(() => {
         smokeErrors++;
         console.error('[smoke] 新建会话状态 / 连接按钮 / 侧边栏切换检查失败');
       }
+      if (bootDone && !parsed.splitWorks) {
+        smokeErrors++;
+        console.error('[smoke] 会话日志分栏交互检查失败');
+      }
       diag('[result] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors + ' tabs=' + tabsAtBoot);
       console.log('[smoke] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors);
       app.exit(smokeErrors > 0 || !bootDone ? 1 : 0);
@@ -170,7 +220,10 @@ let readyToQuit = false;
 app.on('before-quit', event => {
   if (readyToQuit || !backend) return;
   event.preventDefault();
-  void backend.serial.shutdown().catch(err => {
+  void Promise.all([
+    backend.serial.shutdown(),
+    ...Array.from(backend.serials.values(), service => service.shutdown())
+  ]).catch(err => {
     console.error('[serial shutdown]', err);
   }).finally(() => {
     readyToQuit = true;

@@ -7,6 +7,7 @@
 const assert = require('node:assert/strict');
 const { buildFrame, crc8, FrameParser } = require('../out/main/FrameParser.js');
 const { SessionStore } = require('../out/main/SessionStore.js');
+const { SerialText } = require('../out/main/SerialText.js');
 const { MockSerial } = require('../out/main/MockSerial.js');
 const { DEFAULT_SERIAL } = require('../out/shared/types.js');
 
@@ -78,6 +79,16 @@ check('CRC 错误能被识别', () => {
 });
 
 console.log('[smoke] SessionStore');
+
+check('CRLF 分包保留完整行，单独 CR 只覆盖当前进度行', () => {
+  const text = new SerialText('utf-8');
+  const lines = [
+    ...text.push(Buffer.from('第一行\r', 'utf8')),
+    ...text.push(Buffer.from('\n第二行\r\n进度 10%\r进度 20%\r\n', 'utf8')),
+    ...text.flush()
+  ];
+  assert.deepEqual(lines.map(line => line.text), ['第一行', '第二行', '进度 20%']);
+});
 
 check('RX 文本行拆分 + 字节统计 + HEX 转储', () => {
   const s = new SessionStore();

@@ -27,10 +27,9 @@
   let selDeviceId = null;      // 设备栏里被点选的会话（用于高亮）
   let armRemove = null;        // 已连接会话的「再点一次确认删除」
   let connected = false;
-  let serialSessionId = null;
+  const connections = new Map();
   let connectionBusy = false;
   let sessionDraft = true;
-  let curPort = null;         // 当前连接的串口路径；null = 未连接
   let ports = [];
   let devices = [];
   let quickCmds = [];
@@ -40,6 +39,20 @@
   let autoScroll = true, showTs = true;
   let rxBytes = 0, txBytes = 0;
   let lastStats = null;
+  let splitLayout = { type: 'pane', sessionId: null };
+  let focusedPaneSessionId = null;
+  let hexView = false;
+  const paneViews = new Map();
+  const initialPane = $('#sessionPane');
+  paneViews.set(null, {
+    root: initialPane,
+    log: $('#log'),
+    hex: $('#hexPane'),
+    name: initialPane.querySelector('.pane-name'),
+    port: initialPane.querySelector('.pane-port'),
+    dot: initialPane.querySelector('.pane-dot'),
+    close: initialPane.querySelector('.pane-close')
+  });
 
   function persist(patch) {
     comet.setSettings(patch).then(s => { settings = s; }).catch(noop);
@@ -53,20 +66,22 @@
   }
 
   /* ---------------- 日志区 ---------------- */
-  function addLine(dir, text, ts) {
+  function addLine(targetSessionId, dir, text, ts) {
+    const pane = paneViews.get(targetSessionId);
+    if (!pane) return;
     const line = document.createElement('div');
     line.className = 'ln';
     line.dataset.dir = dir;
     const label = { rx: 'RX', tx: 'TX', sys: 'SYS', warn: 'WARN', err: 'ERR' }[dir] || 'SYS';
     line.innerHTML = '<span class="ts">' + (ts || stamp()) + '</span><span class="dir ' + dir + '">' + label + '</span><span class="msg"></span>';
     line.querySelector('.msg').textContent = text;
-    $('#log').insertBefore(line, $('#log .cursor-line'));
+    pane.log.insertBefore(line, pane.log.querySelector('.cursor-line'));
     applyFilters();
-    if (autoScroll) $('#log').scrollTop = $('#log').scrollHeight;
+    if (autoScroll) pane.log.scrollTop = pane.log.scrollHeight;
   }
 
   function applyFilters() {
-    $$('#log .ln').forEach(l => {
+    $$('.session-pane .log .ln').forEach(l => {
       const d = l.dataset.dir;
       const key = (d === 'warn' || d === 'err') ? 'sys' : d;
       l.classList.toggle('hide', !filters[key]);
@@ -75,12 +90,14 @@
 
   function syncTimestamps() {
     $('#tsChip').classList.toggle('on', showTs);
-    $('#log').classList.toggle('timestamps-hidden', !showTs);
+    $$('.session-pane .log').forEach(log => log.classList.toggle('timestamps-hidden', !showTs));
   }
 
-  function renderSessionLog(lines) {
-    $$('#log .ln').forEach(l => l.remove());
-    lines.forEach(l => addLine(l.dir, l.text, l.ts));
+  function renderSessionLog(lines, targetSessionId) {
+    const pane = paneViews.get(targetSessionId);
+    if (!pane) return;
+    pane.log.querySelectorAll('.ln').forEach(line => line.remove());
+    lines.forEach(line => addLine(targetSessionId, line.dir, line.text, line.ts));
   }
 
   /* ---------------- 统计 / 面板数据 ---------------- */
@@ -140,11 +157,11 @@
     $('.fc-foot').textContent = 'seq=' + f.seq + ' · len=' + f.length + ' · ' + f.ts;
   }
 
-  function renderHex(rows) {
-    const pane = $('#hexPane');
+  function renderHex(rows, targetSessionId = sessionId) {
+    const pane = paneViews.get(targetSessionId)?.hex;
     if (!pane) return;
     const head = pane.querySelector('.hex-head');
-    pane.innerHTML = '';
+    pane.replaceChildren();
     if (head) pane.appendChild(head.cloneNode(true));
     (rows || []).forEach(r => {
       const div = document.createElement('div');
@@ -155,6 +172,175 @@
       div.querySelector('.ascii').textContent = r.ascii;
       pane.appendChild(div);
     });
+  }
+
+  function makePane(paneSessionId) {
+    const root = document.createElement('div');
+    root.className = 'session-pane';
+    root.dataset.session = paneSessionId || '';
+    const head = document.createElement('div');
+    head.className = 'pane-head';
+    head.innerHTML = '<span class="pane-dot"></span><span class="pane-name"></span><span class="pane-port"></span><button class="pane-close" title="关闭分栏" aria-label="关闭分栏">' + icon('i-x') + '</button>';
+    const log = document.createElement('div');
+    log.className = 'log';
+    log.innerHTML = '<div class="cursor-line"><span class="caret"></span><span class="cursor-hint">等待数据…</span></div>';
+    const hex = document.createElement('div');
+    hex.className = 'hexpane';
+    hex.innerHTML = '<div class="hex-head"><span>OFFSET</span><span>HEX</span><span>ASCII</span></div>';
+    root.append(head, log, hex);
+    const pane = {
+      root,
+      log,
+      hex,
+      name: head.querySelector('.pane-name'),
+      port: head.querySelector('.pane-port'),
+      dot: head.querySelector('.pane-dot'),
+      close: head.querySelector('.pane-close')
+    };
+    paneViews.set(paneSessionId, pane);
+    updatePaneHeading(paneSessionId);
+    return pane;
+  }
+
+  function getPane(sessionId) {
+    return paneViews.get(sessionId) || makePane(sessionId);
+  }
+
+  function rekeyPane(fromSession, toSession) {
+    const pane = paneViews.get(fromSession);
+    if (!pane || paneViews.has(toSession)) return;
+    paneViews.delete(fromSession);
+    paneViews.set(toSession, pane);
+    pane.root.dataset.session = toSession || '';
+  }
+
+  function updatePaneHeading(sessionId) {
+    const pane = paneViews.get(sessionId);
+    if (!pane) return;
+    const tab = tabs().find(item => item.dataset.session === sessionId);
+    pane.name.textContent = tab?.dataset.full || (sessionId ? '会话' : '会话日志');
+    const status = connections.get(sessionId);
+    pane.dot.classList.toggle('ok', !!status?.connected);
+    pane.port.textContent = status?.config?.path || '';
+    pane.close.hidden = treeLeafCount(splitLayout) <= 1;
+    pane.root.classList.toggle('focused', sessionId === focusedPaneSessionId);
+    pane.log.classList.toggle('off', hexView);
+    pane.hex.classList.toggle('on', hexView);
+    pane.log.classList.toggle('timestamps-hidden', !showTs);
+  }
+
+  function treeLeafCount(tree) {
+    if (!tree) return 0;
+    return tree.type === 'pane' ? 1 : tree.children.reduce((sum, child) => sum + treeLeafCount(child), 0);
+  }
+
+  function treeHasSession(tree, sessionId) {
+    if (!tree) return false;
+    if (tree.type === 'pane') return tree.sessionId === sessionId;
+    return tree.children.some(child => treeHasSession(child, sessionId));
+  }
+
+  function firstTreeSession(tree) {
+    if (!tree) return null;
+    if (tree.type === 'pane') return tree.sessionId;
+    for (const child of tree.children) {
+      const id = firstTreeSession(child);
+      if (id !== null) return id;
+    }
+    return null;
+  }
+
+  function replaceTreeSession(tree, sessionId, replacement) {
+    if (!tree) return tree;
+    if (tree.type === 'pane') return tree.sessionId === sessionId ? replacement : tree;
+    return { ...tree, children: tree.children.map(child => replaceTreeSession(child, sessionId, replacement)) };
+  }
+
+  function removeTreeSession(tree, sessionId) {
+    if (!tree) return null;
+    if (tree.type === 'pane') return tree.sessionId === sessionId ? null : tree;
+    const children = tree.children.map(child => removeTreeSession(child, sessionId)).filter(Boolean);
+    if (children.length === 0) return null;
+    if (children.length === 1) return children[0];
+    return { ...tree, children };
+  }
+
+  function renderSplitLayout() {
+    const workspace = $('#splitWorkspace');
+    workspace.replaceChildren();
+    const append = (tree, host) => {
+      if (tree.type === 'pane') {
+        host.appendChild(getPane(tree.sessionId).root);
+        updatePaneHeading(tree.sessionId);
+        return;
+      }
+      const group = document.createElement('div');
+      group.className = 'split-group ' + tree.direction;
+      tree.children.forEach(child => append(child, group));
+      host.appendChild(group);
+    };
+    append(splitLayout, workspace);
+  }
+
+  function replaceFocusedPane(sessionId) {
+    if (treeHasSession(splitLayout, sessionId)) {
+      focusedPaneSessionId = sessionId;
+    } else {
+      const previous = focusedPaneSessionId ?? firstTreeSession(splitLayout);
+      splitLayout = replaceTreeSession(splitLayout, previous, { type: 'pane', sessionId });
+      if (previous === null) rekeyPane(null, sessionId);
+      focusedPaneSessionId = sessionId;
+      for (const [id, pane] of paneViews) {
+        if (id !== null && !treeHasSession(splitLayout, id)) {
+          pane.root.remove();
+          paneViews.delete(id);
+        }
+      }
+    }
+    renderSplitLayout();
+  }
+
+  function splitSession(tab, direction) {
+    const targetSession = tab.dataset.session;
+    if (treeHasSession(splitLayout, targetSession)) {
+      void activateTab(tab);
+      return;
+    }
+    const currentSession = focusedPaneSessionId ?? firstTreeSession(splitLayout);
+    if (currentSession === null) {
+      splitLayout = { type: 'pane', sessionId: targetSession };
+      rekeyPane(null, targetSession);
+    } else {
+      const axis = direction === 'left' || direction === 'right' ? 'horizontal' : 'vertical';
+      const newPane = { type: 'pane', sessionId: targetSession };
+      const currentPane = { type: 'pane', sessionId: currentSession };
+      const before = direction === 'left' || direction === 'up';
+      splitLayout = replaceTreeSession(splitLayout, currentSession, {
+        type: 'group',
+        direction: axis,
+        children: before ? [newPane, currentPane] : [currentPane, newPane]
+      });
+    }
+    focusedPaneSessionId = targetSession;
+    renderSplitLayout();
+    void activateTab(tab);
+  }
+
+  function removePane(targetSession) {
+    if (treeLeafCount(splitLayout) <= 1) return;
+    splitLayout = removeTreeSession(splitLayout, targetSession) || { type: 'pane', sessionId: null };
+    paneViews.delete(targetSession);
+    if (focusedPaneSessionId === targetSession) focusedPaneSessionId = firstTreeSession(splitLayout);
+    renderSplitLayout();
+    const tab = tabs().find(item => item.dataset.session === focusedPaneSessionId);
+    if (tab) void activateTab(tab);
+  }
+
+  function removeSessionPane(targetSession) {
+    splitLayout = removeTreeSession(splitLayout, targetSession) || { type: 'pane', sessionId: null };
+    paneViews.delete(targetSession);
+    if (focusedPaneSessionId === targetSession) focusedPaneSessionId = firstTreeSession(splitLayout);
+    renderSplitLayout();
   }
 
   function renderPorts() {
@@ -350,7 +536,7 @@
 
   function openDevice(d, showConfig = false) {
     if (connectionBusy) return;
-    const owner = tabs().find(t => t.dataset.deviceId === d.id && t.dataset.session === serialSessionId);
+    const owner = tabs().find(t => t.dataset.deviceId === d.id && isSessionConnected(t.dataset.session));
     if (!owner) {
       if (!sessionDraft || selDeviceId !== d.id) enterEmpty(d);
       return;
@@ -365,7 +551,7 @@
   /** 删除设备栏里的会话：同时关闭它的标签；已连接的要再点一次确认 */
   async function removeDevice(d) {
     const tab = tabs().find(t => t.dataset.deviceId === d.id);
-    if (tab && tab.dataset.session === serialSessionId && armRemove !== d.id) {
+    if (tab && isSessionConnected(tab.dataset.session) && armRemove !== d.id) {
       armRemove = d.id;
       $$('#devList .dev-x').forEach(x => x.classList.toggle('arm', x.parentElement.dataset.id === d.id));
       toast('「' + d.name + '」正在连接 · 再点一次 × 确认删除并断开');
@@ -435,15 +621,25 @@
   }
 
   function applyStatus(s) {
-    connected = !!s.connected;
-    serialSessionId = s.connected ? s.sessionId : null;
+    if (s.sessionId) {
+      if (s.connected) connections.set(s.sessionId, s);
+      else connections.delete(s.sessionId);
+    }
+    connected = connections.size > 0;
     document.body.classList.toggle('port-connected', connected);
-    curPort = s.config?.path || null;
     syncConnectionIndicators();
+    for (const id of paneViews.keys()) updatePaneHeading(id);
     syncConnectionControls();
-    $('#sbState').textContent = connected ? '● 已连接' : '○ 未连接';
+    const activeStatus = connections.get(sessionId);
+    const statusToShow = activeStatus || connections.values().next().value;
+    $('#sbState').textContent = connected ? `● 已连接 (${connections.size})` : '○ 未连接';
     $('#sbState').style.color = connected ? 'var(--ok)' : 'var(--t3)';
-    $('#sbState').title = connected ? '串口已连接' : '串口未连接';
+    $('#sbState').title = connected
+      ? Array.from(connections.values(), status => status.config?.path).filter(Boolean).join(', ')
+      : '串口未连接';
+    if (statusToShow?.config) {
+      $('#sbPort').textContent = statusToShow.config.path + ' · ' + statusToShow.config.baudRate + ' 8N1';
+    }
     // 空状态看不到日志里的 cursorHint，连接失败原因直接显示在居中卡片里
     const err = $('#emptyErr');
     if (err) {
@@ -452,30 +648,34 @@
     }
     const sRight = $$('.s-right span');
     if (sRight[0]) sRight[0].innerHTML = '<svg class="i" style="width:11px;height:11px"><use href="#i-info"/></svg> 真实串口 · serialport';
-    if (s.config) $('#sbPort').textContent = s.config.path + ' · ' + s.config.baudRate + ' 8N1';
   }
 
   function syncConnectionIndicators() {
-    const owner = tabs().find(tab => tab.dataset.session === serialSessionId);
-    tabs().forEach(tab => tab.querySelector('.dot').classList.toggle('ok', tab === owner));
+    const connectedTabs = new Set(tabs().filter(tab => isSessionConnected(tab.dataset.session)));
+    tabs().forEach(tab => tab.querySelector('.dot').classList.toggle('ok', connectedTabs.has(tab)));
     $$('#devList .dev').forEach(device => {
-      device.querySelector('.dev-dot').classList.toggle('ok', owner?.dataset.deviceId === device.dataset.id);
+      const owner = tabs().find(tab =>
+        tab.dataset.deviceId === device.dataset.id && isSessionConnected(tab.dataset.session));
+      device.querySelector('.dev-dot').classList.toggle('ok', !!owner);
     });
   }
 
-  function ownsConnection() {
-    return !!sessionId && sessionId === serialSessionId;
+  function isSessionConnected(id) {
+    return !!id && !!connections.get(id)?.connected;
   }
 
-  function showPortOccupied() {
-    toast(curPort + ' 已由其他会话连接，请先在该会话中断开');
+  function ownsConnection() {
+    return isSessionConnected(sessionId);
   }
 
   function syncConnectionControls() {
     const formConnected = ownsConnection();
     $('#stateBadge').classList.toggle('off', !formConnected);
     $('#stateText').textContent = sessionDraft ? 'SELECT PORT' : formConnected ? 'CONNECTED' : 'DISCONNECTED';
-    $('#cursorHint').textContent = formConnected ? '等待数据…' : '此会话未连接 · 打开连接设置以连接串口';
+    for (const [id, pane] of paneViews) {
+      const hint = pane.log.querySelector('.cursor-hint, #cursorHint');
+      if (hint) hint.textContent = isSessionConnected(id) ? '等待数据…' : '此会话未连接 · 打开连接设置以连接串口';
+    }
     const btn = $('#connectBtn');
     btn.classList.toggle('connected', formConnected);
     btn.innerHTML = formConnected ? icon('i-unlink') + '<span>断开连接</span>' : icon('i-link') + '<span>连接端口</span>';
@@ -509,7 +709,6 @@
       if (s.error) toast('断开失败：' + s.error);
       return;
     }
-    if (connected) { showPortOccupied(); return; }
     if (opts.hex) {
       const t = $('#sendInput').value.trim();
       if (t && !/^[0-9a-fA-F\s,]+$/.test(t)) { toast('HEX 发送已开启，输入框内容不是十六进制'); }
@@ -675,17 +874,15 @@
   /** 显示新建会话表单；已打开的其他会话保留，可随时切回。 */
   function enterEmpty(device) {
     sessionDraft = true;
-    syncConnectionControls();
     setNav(true, true);
     sessionId = null;
+    syncConnectionControls();
     selDeviceId = device?.id ?? null;
     $('.empty-title').textContent = device ? '串口会话配置' : '新建串口会话';
     $('#emptyErr').textContent = '';
     $('#emptyErr').classList.remove('on');
     $$('#tabs .tab').forEach(tab => tab.classList.remove('active'));
     hideTabTip();
-    $$('#log .ln').forEach(l => l.remove());
-    renderHex([]);
     $('#mRx').innerHTML = '0<small>B</small>';
     $('#mTx').innerHTML = '0<small>B</small>';
     $('#sbRx').textContent = '0';
@@ -738,11 +935,13 @@
   async function activateTab(tab) {
     if (!tab) return;
     sessionDraft = false;
+    const id = tab.dataset.session;
+    replaceFocusedPane(id);
     $$('#tabs .tab').forEach(t => t.classList.remove('active'));
     tab.classList.add('active');
     hideTabTip();
-    const id = tab.dataset.session;
     sessionId = id;
+    syncConnectionIndicators();
     syncConnectionControls();
     selDeviceId = tab.dataset.deviceId || null;
     const device = devices.find(d => d.id === selDeviceId);
@@ -752,13 +951,14 @@
     if (sessionId !== id) return;
     const lines = await comet.getSessionLog(id);
     if (sessionId !== id) return;
-    renderSessionLog(lines);
+    renderSessionLog(lines, id);
     refreshDeviceActive();
   }
 
   function renameTab(tab, name) {
     tab.dataset.full = name;
     tab.querySelector('.tab-name').textContent = name;
+    updatePaneHeading(tab.dataset.session);
   }
 
   /**
@@ -774,8 +974,9 @@
     t.className = 'tab';
     t.dataset.full = label;
     t.dataset.session = sid;
+    t.title = '单击切换 · 右键分栏显示';
     t.style.setProperty('--h', hue);
-    t.innerHTML = '<span class="tab-ico">' + icon('i-terminal') + '<span class="dot"></span></span><span class="tab-name"></span><span class="x">' + icon('i-x') + '</span>';
+    t.innerHTML = '<span class="tab-ico">' + icon('i-terminal') + '<span class="dot"></span></span><span class="tab-name"></span><span class="tab-split" title="向右分栏显示">' + icon('i-split') + '</span><span class="x">' + icon('i-x') + '</span>';
     t.querySelector('.tab-name').textContent = label;
     if (device) {
       t.dataset.deviceId = device.id;
@@ -790,7 +991,7 @@
 
   /**
    * 关闭会话标签。最后一个也可以关：关掉后回到空状态，主窗口显示串口配置。
-   * 串口连接是全局的：还有别的会话就保持连接并切过去，否则一并断开。
+   * 只断开当前会话的串口，其他会话的串口连接不受影响。
    */
   async function closeTab(tab, silent) {
     const all = tabs();
@@ -801,6 +1002,7 @@
       toast('关闭会话失败：' + err.message);
       return false;
     }
+    removeSessionPane(tab.dataset.session);
     tab.remove();
     const rest = tabs();
     if (!rest.length) {
@@ -898,6 +1100,12 @@
     // 标签
     $('#tabs').addEventListener('click', async e => {
       if (connectionBusy) return;
+      const split = e.target.closest('.tab-split');
+      if (split) {
+        e.stopPropagation();
+        splitSession(split.closest('.tab'), 'right');
+        return;
+      }
       const x = e.target.closest('.x');
       if (x) {
         const tab = x.closest('.tab');
@@ -907,6 +1115,43 @@
       const tab = e.target.closest('.tab');
       if (tab && !tab.classList.contains('active')) await activateTab(tab);
     });
+    $('#tabs').addEventListener('contextmenu', e => {
+      const tab = e.target.closest('.tab');
+      if (!tab) return;
+      e.preventDefault();
+      const menu = $('#tabContextMenu');
+      menu.hidden = false;
+      const x = Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 8);
+      const y = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 8);
+      menu.style.left = Math.max(8, x) + 'px';
+      menu.style.top = Math.max(8, y) + 'px';
+      menu.dataset.session = tab.dataset.session;
+    });
+    $('#tabContextMenu').addEventListener('click', e => {
+      const action = e.target.closest('[data-split-direction]');
+      const tab = tabs().find(item => item.dataset.session === $('#tabContextMenu').dataset.session);
+      $('#tabContextMenu').hidden = true;
+      if (action && tab) splitSession(tab, action.dataset.splitDirection);
+    });
+    document.addEventListener('pointerdown', e => {
+      if (!e.target.closest('#tabContextMenu')) $('#tabContextMenu').hidden = true;
+    });
+    $('#splitWorkspace').addEventListener('click', e => {
+      const paneEl = e.target.closest('.session-pane');
+      if (!paneEl) return;
+      const paneSession = paneEl.dataset.session || null;
+      if (e.target.closest('.pane-close')) {
+        removePane(paneSession);
+        return;
+      }
+      if (paneSession === sessionId) {
+        focusedPaneSessionId = paneSession;
+        for (const id of paneViews.keys()) updatePaneHeading(id);
+        return;
+      }
+      const tab = tabs().find(item => item.dataset.session === paneSession);
+      if (tab) void activateTab(tab);
+    });
     $('#tabs').addEventListener('mouseover', e => { const t = e.target.closest('.tab'); if (t && !e.target.closest('.x')) showTabTip(t); });
     $('#tabs').addEventListener('mouseout', e => { const t = e.target.closest('.tab'); if (t && !t.contains(e.relatedTarget)) hideTabTip(); });
     $('#tabAdd').addEventListener('click', startNewSession);
@@ -915,10 +1160,9 @@
     $$('#viewSeg button').forEach(b => b.addEventListener('click', () => {
       $$('#viewSeg button').forEach(x => x.classList.remove('on'));
       b.classList.add('on');
-      const hex = b.dataset.view === 'hex';
-      $('#hexPane').classList.toggle('on', hex);
-      $('#log').classList.toggle('off', hex);
-      toast(hex ? 'HEX 视图' : '文本视图');
+      hexView = b.dataset.view === 'hex';
+      for (const id of paneViews.keys()) updatePaneHeading(id);
+      toast(hexView ? 'HEX 视图' : '文本视图');
     }));
     $$('.chip[data-filter]').forEach(c => c.addEventListener('click', () => {
       c.classList.toggle('on');
@@ -952,14 +1196,26 @@
       const r = await comet.send({ sessionId, text: 'AA 55 03 10 2C 01 7F 3C FA', hex: true, crlf: false, echo: false });
       toast(r.ok ? '已发送 F200 测试帧 · ' + r.bytes + ' B' : '发送失败：' + r.error);
     });
-    $('#clearBtn').addEventListener('click', async () => { if (!sessionId) return; await comet.clearSession(sessionId); $$('#log .ln').forEach(l => l.remove()); applyFilters(); toast('日志已清空'); });
+    $('#clearBtn').addEventListener('click', async () => {
+      if (!sessionId) return;
+      await comet.clearSession(sessionId);
+      const pane = paneViews.get(sessionId);
+      pane?.log.querySelectorAll('.ln').forEach(line => line.remove());
+      renderHex([], sessionId);
+      applyFilters();
+      toast('日志已清空');
+    });
     $('#copyBtn').addEventListener('click', async () => {
-      const text = $$('#log .ln').map(l => l.innerText.replace(/\s+/g, ' ')).join('\n');
+      const text = paneViews.get(sessionId)?.log.querySelectorAll('.ln')
+        ? Array.from(paneViews.get(sessionId).log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n')
+        : '';
       await comet.copyText(text);
       toast('日志已复制');
     });
     $('#exportBtn').addEventListener('click', async () => {
-      const text = $$('#log .ln').map(l => l.innerText.replace(/\s+/g, ' ')).join('\n');
+      const text = paneViews.get(sessionId)?.log.querySelectorAll('.ln')
+        ? Array.from(paneViews.get(sessionId).log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n')
+        : '';
       const name = 'comet-' + new Date().toISOString().slice(0, 10) + '.log';
       const r = await comet.exportLog(text, name);
       toast(r.ok ? '已导出 ' + r.path : (r.canceled ? '已取消导出' : '导出失败：' + r.error));
@@ -1012,11 +1268,19 @@
 
   /* ---------------- 事件订阅 ---------------- */
   function subscribe() {
-    comet.on('serial:line', line => { if (line.sessionId === sessionId) addLine(line.dir, line.text, line.ts); });
-    comet.on('serial:stats', s => { renderStats(s); lastStats = { ...lastStats, ...s }; });
+    comet.on('serial:line', line => {
+      if (paneViews.has(line.sessionId)) addLine(line.sessionId, line.dir, line.text, line.ts);
+    });
+    comet.on('serial:stats', s => {
+      if (s.sessionId !== sessionId) return;
+      renderStats(s);
+      lastStats = { ...lastStats, ...s };
+    });
     comet.on('serial:frame', renderFrame);
-    comet.on('serial:modem', m => { if (ownsConnection()) renderModem(m); });
-    comet.on('serial:data', d => { if (d.sessionId === sessionId) renderHex(d.rows); });
+    comet.on('serial:modem', m => { if (m.sessionId === sessionId) renderModem(m); });
+    comet.on('serial:data', d => {
+      if (paneViews.has(d.sessionId)) renderHex(d.rows, d.sessionId);
+    });
     comet.on('serial:status', s => applyStatus(s));
     comet.on('serial:ports', list => { ports = list; renderPorts(); });
     comet.on('serial:error', msg => toast('串口错误：' + msg));
@@ -1048,7 +1312,7 @@
     setSelect($('#fReceiveEncoding'), settings.serial.receiveEncoding ?? 'auto');
 
     // 清掉原型里的静态演示数据，界面从真实后端的干净状态开始
-    $$('#log .ln').forEach(l => l.remove());
+    paneViews.get(null).log.querySelectorAll('.ln').forEach(line => line.remove());
     renderHex([]);
     $('#mRx').innerHTML = '0<small>B</small>';
     $('#mTx').innerHTML = '0<small>B</small>';

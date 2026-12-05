@@ -4,6 +4,7 @@ if (process.parentPort) {
   const { SerialPort, SerialPortMock } = require('serialport');
   const binding = SerialPortMock.binding;
   binding.createPort('COM3', { echo: true });
+  binding.createPort('COM4', { echo: true });
   SerialPort.binding.open = async options => {
     const mode = process.argv[2];
     if (mode === 'open') await new Promise(() => {});
@@ -51,6 +52,30 @@ if (process.parentPort) {
         assert.equal(status.connected, false);
       }
       console.log(`PASS: 20 reconnects (${path || 'mock serial hardware'})`);
+      if (!path) {
+        const createMockService = () => new SerialService(() => utilityProcess.fork(__filename, ['normal']));
+        const first = createMockService();
+        const second = createMockService();
+        try {
+          await Promise.all([
+            first.connect({ ...config, path: 'COM3' }),
+            second.connect({ ...config, path: 'COM4' })
+          ]);
+          assert.equal(first.status().connected, true);
+          assert.equal(second.status().connected, true);
+          const firstData = once(first, 'data', { signal: AbortSignal.timeout(3000) });
+          const secondData = once(second, 'data', { signal: AbortSignal.timeout(3000) });
+          await Promise.all([first.write(Buffer.from('first')), second.write(Buffer.from('second'))]);
+          assert.deepEqual((await firstData)[0], Buffer.from('first'));
+          assert.deepEqual((await secondData)[0], Buffer.from('second'));
+          await first.disconnect();
+          assert.equal(first.isOpen, false);
+          assert.equal(second.isOpen, true, 'disconnecting one port must leave the other connected');
+          console.log('PASS: COM3 and COM4 connect concurrently and disconnect independently');
+        } finally {
+          await Promise.all([first.shutdown(), second.shutdown()]);
+        }
+      }
     } finally {
       await service.shutdown().catch(err => console.error(err.message));
     }
