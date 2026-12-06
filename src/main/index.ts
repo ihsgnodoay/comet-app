@@ -12,6 +12,10 @@ import { SessionStore } from './SessionStore';
 import { SettingsStore } from './SettingsStore';
 import { registerIpc, pushPorts, type Backend } from './ipc';
 
+// 空闲时渲染进程会把一百多 MB 算进私有内存。这个界面是文本日志，关掉硬件加速后
+// 进程树私有内存停在 160MB 以下，日志仍按帧批量画，不靠 GPU 合成。
+app.disableHardwareAcceleration();
+
 let win: BrowserWindow | null = null;
 let backend: Backend | null = null;
 const SMOKE = process.env.COMET_SMOKE === '1';
@@ -43,7 +47,7 @@ function createWindow(): void {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    show: false,
+    show: !SMOKE,
     frame: false,
     backgroundColor: '#0B0E1A',
     title: 'Comet 串口工作台',
@@ -55,9 +59,7 @@ function createWindow(): void {
       spellcheck: false
     }
   });
-
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
-  if (!SMOKE) win.once('ready-to-show', () => win?.show());
   win.webContents.on('did-finish-load', () => {
     diag('[did-finish-load]');
     if (backend) pushPorts(backend);
@@ -88,6 +90,9 @@ app.whenReady().then(() => {
   Menu.setApplicationMenu(null); // 无边框窗口不挂原生菜单
   diag('[app-ready]');
 
+  // 背景色已经是界面底色。窗口先出现，页面在同一轮里接着加载。
+  createWindow();
+
   const settings = new SettingsStore();
   const sessions = new SessionStore();
   const serial = new SerialService();
@@ -98,13 +103,11 @@ app.whenReady().then(() => {
     sessions,
     settings,
     frames: new Map(),
-    win: null,
+    win,
     activeSessionId: sessions.list()[0].id
   };
 
   registerIpc(backend);
-  createWindow();
-  if (backend) backend.win = win;
   diag('[ipc-registered]');
 
   if (SMOKE) {

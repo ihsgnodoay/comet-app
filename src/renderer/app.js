@@ -66,18 +66,86 @@
   }
 
   /* ---------------- 日志区 ---------------- */
-  function addLine(targetSessionId, dir, text, ts) {
-    const pane = paneViews.get(targetSessionId);
-    if (!pane) return;
+  const LINE_LABEL = { rx: 'RX', tx: 'TX', sys: 'SYS', warn: 'WARN', err: 'ERR' };
+  const MAX_DOM_LINES = 1500;
+  const PAINT_LINES = 400;
+  const lineQueues = new Map();
+  let paintQueued = false;
+
+  function lineHidden(dir) {
+    const key = (dir === 'warn' || dir === 'err') ? 'sys' : dir;
+    return !filters[key];
+  }
+
+  function buildLine(dir, text, ts) {
     const line = document.createElement('div');
-    line.className = 'ln';
+    line.className = lineHidden(dir) ? 'ln hide' : 'ln';
     line.dataset.dir = dir;
-    const label = { rx: 'RX', tx: 'TX', sys: 'SYS', warn: 'WARN', err: 'ERR' }[dir] || 'SYS';
-    line.innerHTML = '<span class="ts">' + (ts || stamp()) + '</span><span class="dir ' + dir + '">' + label + '</span><span class="msg"></span>';
-    line.querySelector('.msg').textContent = text;
-    pane.log.insertBefore(line, pane.log.querySelector('.cursor-line'));
-    applyFilters();
+    const tsEl = document.createElement('span');
+    tsEl.className = 'ts';
+    tsEl.textContent = ts || stamp();
+    const dirEl = document.createElement('span');
+    dirEl.className = 'dir ' + dir;
+    dirEl.textContent = LINE_LABEL[dir] || 'SYS';
+    const msg = document.createElement('span');
+    msg.className = 'msg';
+    msg.textContent = text;
+    line.append(tsEl, dirEl, msg);
+    return line;
+  }
+
+  function paintFragment(pane, items) {
+    if (!items.length) return;
+    const frag = document.createDocumentFragment();
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      frag.appendChild(buildLine(item.dir, item.text, item.ts));
+    }
+    const cursor = pane.log.querySelector('.cursor-line');
+    if (cursor) pane.log.insertBefore(frag, cursor);
+    else pane.log.appendChild(frag);
+    const nodes = pane.log.querySelectorAll('.ln');
+    const extra = nodes.length - MAX_DOM_LINES;
+    for (let i = 0; i < extra; i++) nodes[i].remove();
     if (autoScroll) pane.log.scrollTop = pane.log.scrollHeight;
+  }
+
+  function enqueueLine(targetSessionId, dir, text, ts, id) {
+    let q = lineQueues.get(targetSessionId);
+    if (!q) {
+      q = [];
+      lineQueues.set(targetSessionId, q);
+    }
+    q.push({ dir, text, ts, id });
+    if (paintQueued) return;
+    paintQueued = true;
+    requestAnimationFrame(flushLog);
+  }
+
+  function flushLog() {
+    paintQueued = false;
+    let more = false;
+    lineQueues.forEach((q, targetSessionId) => {
+      if (!q.length) return;
+      const pane = paneViews.get(targetSessionId);
+      if (!pane) {
+        q.length = 0;
+        return;
+      }
+      if (autoScroll && q.length > PAINT_LINES) q.splice(0, q.length - PAINT_LINES);
+      const batch = q.splice(0, PAINT_LINES);
+      paintFragment(pane, batch);
+      if (q.length) more = true;
+    });
+    if (more) {
+      paintQueued = true;
+      requestAnimationFrame(flushLog);
+    }
+  }
+
+  function addLine(targetSessionId, dir, text, ts, id) {
+    if (!paneViews.has(targetSessionId)) return;
+    enqueueLine(targetSessionId, dir, text, ts, id);
   }
 
   function applyFilters() {
@@ -96,8 +164,12 @@
   function renderSessionLog(lines, targetSessionId) {
     const pane = paneViews.get(targetSessionId);
     if (!pane) return;
+    const view = lines.length > MAX_DOM_LINES ? lines.slice(lines.length - MAX_DOM_LINES) : lines;
+    const seen = new Set(view.map(line => line.id));
+    const pending = lineQueues.get(targetSessionId);
+    if (pending) lineQueues.set(targetSessionId, pending.filter(item => !seen.has(item.id)));
     pane.log.querySelectorAll('.ln').forEach(line => line.remove());
-    lines.forEach(line => addLine(targetSessionId, line.dir, line.text, line.ts));
+    paintFragment(pane, view);
   }
 
   /* ---------------- 统计 / 面板数据 ---------------- */
@@ -157,21 +229,37 @@
     $('.fc-foot').textContent = 'seq=' + f.seq + ' · len=' + f.length + ' · ' + f.ts;
   }
 
+  const hexCache = new Map();
   function renderHex(rows, targetSessionId = sessionId) {
+    hexCache.set(targetSessionId, rows || []);
+    if (!hexView) return;
+    paintHex(targetSessionId);
+  }
+
+  function paintHex(targetSessionId) {
     const pane = paneViews.get(targetSessionId)?.hex;
     if (!pane) return;
+    const rows = hexCache.get(targetSessionId) || [];
     const head = pane.querySelector('.hex-head');
-    pane.replaceChildren();
-    if (head) pane.appendChild(head.cloneNode(true));
-    (rows || []).forEach(r => {
+    const frag = document.createDocumentFragment();
+    if (head) frag.appendChild(head.cloneNode(true));
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
       const div = document.createElement('div');
       div.className = 'hexrow';
-      div.innerHTML = '<span class="off"></span><span class="bytes"></span><span class="ascii"></span>';
-      div.querySelector('.off').textContent = r.offset;
-      div.querySelector('.bytes').textContent = r.bytes;
-      div.querySelector('.ascii').textContent = r.ascii;
-      pane.appendChild(div);
-    });
+      const off = document.createElement('span');
+      off.className = 'off';
+      off.textContent = r.offset;
+      const bytes = document.createElement('span');
+      bytes.className = 'bytes';
+      bytes.textContent = r.bytes;
+      const ascii = document.createElement('span');
+      ascii.className = 'ascii';
+      ascii.textContent = r.ascii;
+      div.append(off, bytes, ascii);
+      frag.appendChild(div);
+    }
+    pane.replaceChildren(frag);
   }
 
   function makePane(paneSessionId) {
@@ -1162,6 +1250,7 @@
       b.classList.add('on');
       hexView = b.dataset.view === 'hex';
       for (const id of paneViews.keys()) updatePaneHeading(id);
+      if (hexView) for (const id of paneViews.keys()) paintHex(id);
       toast(hexView ? 'HEX 视图' : '文本视图');
     }));
     $$('.chip[data-filter]').forEach(c => c.addEventListener('click', () => {
@@ -1268,8 +1357,12 @@
 
   /* ---------------- 事件订阅 ---------------- */
   function subscribe() {
-    comet.on('serial:line', line => {
-      if (paneViews.has(line.sessionId)) addLine(line.sessionId, line.dir, line.text, line.ts);
+    comet.on('serial:line', payload => {
+      const list = Array.isArray(payload) ? payload : [payload];
+      for (let i = 0; i < list.length; i++) {
+        const line = list[i];
+        addLine(line.sessionId, line.dir, line.text, line.ts, line.id);
+      }
     });
     comet.on('serial:stats', s => {
       if (s.sessionId !== sessionId) return;

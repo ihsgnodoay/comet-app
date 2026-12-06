@@ -15,6 +15,7 @@ import type {
   ConnectionStatus,
   LogLine,
   PortInfo,
+  FrameResult,
   SendPayload,
   SerialConfig
 } from '../shared/types';
@@ -34,8 +35,39 @@ function emit<T>(b: Backend, channel: string, payload: T): void {
   if (b.win && !b.win.isDestroyed()) b.win.webContents.send(channel, payload);
 }
 
+let lineQueue: LogLine[] = [];
+let flushTimer: NodeJS.Timeout | null = null;
+let pendingFrame: FrameResult | null = null;
+let pendingFrameSession = '';
+let flushBackend: Backend | null = null;
+
+/** 同一绘制节拍里的日志和最新帧合并成一次 IPC，字节和帧计数仍在入队前记完。 */
+function scheduleFlush(): void {
+  if (flushTimer || !flushBackend) return;
+  const b = flushBackend;
+  flushTimer = setTimeout(() => {
+    flushTimer = null;
+    const lines = lineQueue;
+    lineQueue = [];
+    if (lines.length === 1) emit(b, 'serial:line', lines[0]);
+    else if (lines.length > 1) emit(b, 'serial:line', lines);
+    if (pendingFrame && pendingFrameSession === b.activeSessionId) emit(b, 'serial:frame', pendingFrame);
+    pendingFrame = null;
+  }, 16);
+}
+
 function emitLine(b: Backend, line: LogLine): void {
-  emit(b, 'serial:line', line);
+  flushBackend = b;
+  lineQueue.push(line);
+  scheduleFlush();
+}
+
+function emitLatestFrame(b: Backend, sessionId: string, frame: FrameResult): void {
+  if (sessionId !== b.activeSessionId) return;
+  flushBackend = b;
+  pendingFrame = frame;
+  pendingFrameSession = sessionId;
+  scheduleFlush();
 }
 
 function sessionStatus(b: Backend, sessionId: string, error?: string): ConnectionStatus {
@@ -122,7 +154,7 @@ export function registerIpc(b: Backend): void {
     });
     b.frames.set(sessionId, new FrameParser(frame => {
       b.sessions.noteFrame(sessionId, frame.crcOk);
-      if (sessionId === b.activeSessionId) emit(b, 'serial:frame', frame);
+      emitLatestFrame(b, sessionId, frame);
       const summary = `F200 ${frame.typeName} · CRC ${frame.crcOk ? 'OK' : 'FAIL'} · seq=${frame.seq} · len=${frame.length} · ${frame.raw}`;
       emitLine(b, b.sessions.addLine(sessionId, frame.crcOk ? 'sys' : 'warn', summary));
     }, chunk => {

@@ -10,6 +10,22 @@ import { SerialText } from './SerialText';
 const MAX_LINES = 5000;
 const MAX_HEX_BYTES = 64 * 1024;
 const THROUGHPUT_POINTS = 60;
+const HEX_BYTE = Array.from({ length: 256 }, (_, b) => b.toString(16).toUpperCase().padStart(2, '0'));
+
+function appendHex(current: Buffer, chunk: Buffer): Buffer {
+  const nextLen = current.length + chunk.length;
+  if (chunk.length === 0) return current;
+  if (nextLen <= MAX_HEX_BYTES) {
+    if (current.length === 0) return Buffer.from(chunk);
+    return Buffer.concat([current, chunk]);
+  }
+  if (chunk.length >= MAX_HEX_BYTES) return Buffer.from(chunk.subarray(chunk.length - MAX_HEX_BYTES));
+  const keep = MAX_HEX_BYTES - chunk.length;
+  const merged = Buffer.allocUnsafe(MAX_HEX_BYTES);
+  current.copy(merged, 0, current.length - keep);
+  chunk.copy(merged, keep);
+  return merged;
+}
 
 interface Sample {
   t: number;
@@ -25,7 +41,7 @@ interface Session {
   openedAt: number;
   frameCount: number;
   frameErrors: number;
-  hex: number[];
+  hex: Buffer;
   text?: SerialText;
   rxRecent: Sample[];
   txRecent: Sample[];
@@ -66,7 +82,7 @@ export class SessionStore {
       openedAt: Date.now(),
       frameCount: 0,
       frameErrors: 0,
-      hex: [],
+      hex: Buffer.alloc(0),
       rxRecent: [],
       txRecent: [],
       rxSeries: new Array(THROUGHPUT_POINTS).fill(0),
@@ -96,7 +112,8 @@ export class SessionStore {
     const s = this.get(sessionId);
     const line: LogLine = { id: Date.now() * 1000 + (s.lines.length % 1000), ts: stamp(), dir, text, sessionId, bytes };
     s.lines.push(line);
-    if (s.lines.length > MAX_LINES) s.lines.splice(0, s.lines.length - MAX_LINES);
+    // 满了之后按块丢掉最旧的行，避免每来一行都把整段数组往前搬。
+    if (s.lines.length >= MAX_LINES + 128) s.lines.splice(0, s.lines.length - MAX_LINES);
     return line;
   }
 
@@ -109,9 +126,7 @@ export class SessionStore {
     const s = this.get(sessionId);
     s.rxBytes += chunk.length;
     s.rxRecent.push({ t: Date.now(), n: chunk.length });
-
-    for (const b of chunk) s.hex.push(b);
-    if (s.hex.length > MAX_HEX_BYTES) s.hex.splice(0, s.hex.length - MAX_HEX_BYTES);
+    s.hex = appendHex(s.hex, chunk);
     return decodeText ? this.pushReceiveText(sessionId, chunk) : [];
   }
 
@@ -188,11 +203,19 @@ export class SessionStore {
     const start = Math.max(0, bytes.length - maxRows * 16);
     const rows: HexRow[] = [];
     for (let off = start; off < bytes.length; off += 16) {
-      const slice = bytes.slice(off, off + 16);
+      const end = Math.min(off + 16, bytes.length);
+      let hex = '';
+      let ascii = '';
+      for (let i = off; i < end; i++) {
+        const b = bytes[i];
+        if (i > off) hex += ' ';
+        hex += HEX_BYTE[b];
+        ascii += b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.';
+      }
       rows.push({
         offset: off.toString(16).toUpperCase().padStart(4, '0'),
-        bytes: slice.map(b => b.toString(16).toUpperCase().padStart(2, '0')).join(' '),
-        ascii: slice.map(b => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.')).join('')
+        bytes: hex,
+        ascii
       });
     }
     return rows;
@@ -201,7 +224,7 @@ export class SessionStore {
   clear(sessionId: string): void {
     const s = this.get(sessionId);
     s.lines = [];
-    s.hex = [];
+    s.hex = Buffer.alloc(0);
     s.text?.discard();
     s.rxBytes = 0;
     s.txBytes = 0;
