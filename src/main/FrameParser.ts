@@ -153,7 +153,7 @@ export class FrameParser {
     if (length <= 0) return;
     const from = this.start;
     this.start += length;
-    this.emitText?.(this.buf.subarray(from, this.start));
+    this.emitText?.(Buffer.from(this.buf.subarray(from, this.start)));
   }
 
   flushText(): void {
