@@ -59,7 +59,7 @@ function createWindow(): void {
       spellcheck: false
     }
   });
-  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'));
+  win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), SMOKE ? { query: { smoke: '1' } } : undefined);
   win.webContents.on('did-finish-load', () => {
     diag('[did-finish-load]');
     if (backend) pushPorts(backend);
@@ -121,7 +121,12 @@ app.whenReady().then(() => {
         noQuickConnect: false,
         selectionState: false,
         navToggleWorks: false,
-        splitWorks: false
+        noGlobalTabs: false,
+        paneStructure: false,
+        groupedBeforeSplit: false,
+        splitWorks: false,
+        menuSplitWorks: false,
+        tabCloseWorks: false
       };
       try {
         const r = await win?.webContents.executeJavaScript(
@@ -129,7 +134,7 @@ app.whenReady().then(() => {
             const result = {
               done: window.__cometBootDone === true,
               err: String(window.__cometBootError || ""),
-              tabs: document.querySelectorAll("#tabs .tab").length,
+              tabs: document.querySelectorAll("#splitWorkspace .pane-tab").length,
               noQuickConnect: !document.getElementById("quickConn"),
               selectionState: document.getElementById("stateText").textContent === "SELECT PORT",
               navToggleWorks: (() => {
@@ -140,34 +145,57 @@ app.whenReady().then(() => {
                 button.click();
                 return open && getComputedStyle(nav).display === "none";
               })(),
-              settingsBtn: !!document.getElementById("openSettings")
+              settingsBtn: !!document.getElementById("openSettings"),
+              noGlobalTabs: !document.getElementById("tabs"),
+              paneStructure: (() => {
+                const panes = document.querySelectorAll("#splitWorkspace .session-pane");
+                return panes.length === 1 &&
+                  !!panes[0].querySelector(".pane-tabs") &&
+                  !!panes[0].querySelector(".pane-add");
+              })(),
+              groupedBeforeSplit: false,
+              splitWorks: false,
+              menuSplitWorks: false,
+              tabCloseWorks: false,
+              tabsPerGroup: []
             };
-            const wait = () => new Promise(resolve => setTimeout(resolve, 60));
-            const makeTab = async name => {
-              const session = await window.comet.newSession(name);
-              const tab = document.createElement("button");
-              tab.className = "tab";
-              tab.dataset.session = session;
-              tab.dataset.full = name;
-              tab.innerHTML = '<span class="tab-ico"><svg class="i"><use href="#i-terminal"></use></svg><span class="dot"></span></span><span class="tab-name"></span><span class="tab-split"></span><span class="x"></span>';
-              tab.querySelector(".tab-name").textContent = name;
-              document.getElementById("tabs").insertBefore(tab, document.getElementById("tabAdd"));
-              return tab;
-            };
-            const first = await makeTab("Split A");
-            first.click();
-            await wait();
-            const second = await makeTab("Split B");
-            second.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
-            document.querySelector('#tabContextMenu [data-split-direction="right"]').click();
-            await wait();
-            const third = await makeTab("Split C");
-            third.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
-            document.querySelector('#tabContextMenu [data-split-direction="down"]').click();
-            await wait();
-            result.splitWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 3 &&
-              !!document.querySelector("#splitWorkspace .split-group.horizontal") &&
-              !!document.querySelector("#splitWorkspace .split-group.vertical");
+            const test = window.__cometTest;
+            if (test) {
+              const wait = () => new Promise(resolve => setTimeout(resolve, 80));
+              await test.addTab("COM6");
+              const second = await test.addTab("COM4");
+              result.groupedBeforeSplit = document.querySelectorAll("#splitWorkspace .pane-tabs").length === 1 &&
+                document.querySelectorAll("#splitWorkspace .pane-tab").length === 2;
+              test.splitSession(second.dataset.session, "right");
+              await wait();
+              const third = await test.addTab("COM8");
+              test.splitSession(third.dataset.session, "down");
+              await wait();
+              const panes = Array.from(document.querySelectorAll("#splitWorkspace .session-pane"));
+              result.tabsPerGroup = panes.map(pane => pane.querySelectorAll(".pane-tab").length);
+              result.splitWorks = panes.length === 3 &&
+                !!document.querySelector("#splitWorkspace .split-group.horizontal") &&
+                !!document.querySelector("#splitWorkspace .split-group.vertical") &&
+                panes.every(pane => {
+                  const view = pane.querySelector(".pane-body > .session-view");
+                  return !!pane.querySelector(".pane-tabs") &&
+                    pane.querySelectorAll(".pane-tab").length === 1 &&
+                    !!view && !view.hidden;
+                });
+
+              const fourth = await test.addTab("COM10");
+              const menuTab = document.querySelector('#splitWorkspace .pane-tab[data-session="' + fourth.dataset.session + '"]');
+              menuTab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
+              document.querySelector('#tabContextMenu [data-split-direction="right"]').click();
+              await wait();
+              result.menuSplitWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 4;
+
+              const closeButton = document.querySelector('#splitWorkspace .pane-tab[data-session="' + fourth.dataset.session + '"] .pane-tab-x');
+              if (closeButton) closeButton.click();
+              await wait();
+              result.tabCloseWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 3 &&
+                !document.querySelector('#splitWorkspace .pane-tab[data-session="' + fourth.dataset.session + '"]');
+            }
             return JSON.stringify(result);
           })()`
         );
@@ -177,7 +205,12 @@ app.whenReady().then(() => {
           noQuickConnect: boolean;
           selectionState: boolean;
           navToggleWorks: boolean;
+          noGlobalTabs: boolean;
+          paneStructure: boolean;
+          groupedBeforeSplit: boolean;
           splitWorks: boolean;
+          menuSplitWorks: boolean;
+          tabCloseWorks: boolean;
         };
         parsed = result;
         bootDone = result.done === true;
@@ -200,9 +233,17 @@ app.whenReady().then(() => {
         smokeErrors++;
         console.error('[smoke] 新建会话状态 / 连接按钮 / 侧边栏切换检查失败');
       }
+      if (bootDone && (!parsed.noGlobalTabs || !parsed.paneStructure || !parsed.groupedBeforeSplit)) {
+        smokeErrors++;
+        console.error('[smoke] 分组标签栏结构检查失败');
+      }
       if (bootDone && !parsed.splitWorks) {
         smokeErrors++;
         console.error('[smoke] 会话日志分栏交互检查失败');
+      }
+      if (bootDone && (!parsed.menuSplitWorks || !parsed.tabCloseWorks)) {
+        smokeErrors++;
+        console.error('[smoke] 右键分栏 / 关闭标签检查失败');
       }
       diag('[result] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors + ' tabs=' + tabsAtBoot);
       console.log('[smoke] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors);

@@ -90,6 +90,17 @@ check('CRLF 分包保留完整行，单独 CR 只覆盖当前进度行', () => {
   assert.deepEqual(lines.map(line => line.text), ['第一行', '第二行', '进度 20%']);
 });
 
+check('单字节损坏时按 GB18030 恢复，仅坏字节显示为 \\xFF', () => {
+  const text = new SerialText();
+  const gbk = Buffer.from(
+    'b5da34d5c5c2dfbcadcdbcc6acbbf9b5d8d6b73a20307832313566306330',
+    'hex'
+  );
+  const packet = Buffer.concat([gbk.subarray(0, 9), Buffer.from([0xff]), gbk.subarray(9), Buffer.from('\r\n')]);
+  const lines = [...text.push(packet), ...text.flush()];
+  assert.deepEqual(lines.map(line => line.text), ['第4张逻辑\\xFF图片基地址: 0x215f0c0']);
+});
+
 check('RX 文本行拆分 + 字节统计 + HEX 转储', () => {
   const s = new SessionStore();
   const id = s.list()[0].id;
@@ -118,6 +129,7 @@ check('RX 编码自动识别与手动选择，逐字节拆包', () => {
     ['windows-1252', '436166e90a', 'Café'],
     ['utf-8', '414242ff0a', 'ABB\\xFF'],
     ['utf-8', 'e4b8adffe696870a', '中\\xFF文'],
+    [undefined, 'e4b8adffe696870a', '中\\xFF文'],
     ['gb18030', 'd6d0ffcec40a', '中\\xFF文'],
     [undefined, '414242ff0a', 'ABB\\xFF']
   ];

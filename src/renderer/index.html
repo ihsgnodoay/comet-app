@@ -186,6 +186,11 @@
 			overflow: hidden
 		}
 
+		.tabs-spacer {
+			flex: 1;
+			min-width: 0
+		}
+
 		.kbd {
 			font-family: var(--mono);
 			font-size: 10px;
@@ -1273,6 +1278,177 @@
 		.pane-close svg {
 			width: 12px;
 			height: 12px
+		}
+
+		.pane-close[hidden] {
+			display: none
+		}
+
+		.pane-tabs {
+			height: 34px;
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			padding: 0 7px;
+			border-bottom: 1px solid var(--line);
+			background: var(--bg-1);
+			overflow: hidden
+		}
+
+		.pane-tab-list {
+			flex: 1;
+			min-width: 0;
+			display: flex;
+			align-items: center;
+			gap: 3px;
+			overflow-x: auto;
+			overflow-y: hidden;
+			scrollbar-width: none
+		}
+
+		.pane-tab-list::-webkit-scrollbar {
+			height: 0
+		}
+
+		.pane-tab {
+			--h: 215;
+			height: 27px;
+			flex: none;
+			max-width: 200px;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			padding: 0 4px 0 9px;
+			border-radius: 6px;
+			border: 1px solid transparent;
+			color: var(--t3);
+			font-size: 11.5px;
+			font-weight: 500;
+			transition: background .15s, border-color .15s, color .15s
+		}
+
+		.pane-tab:hover {
+			background: var(--bg-2);
+			color: var(--t1)
+		}
+
+		.pane-tab.active {
+			background: var(--bg-2);
+			border-color: var(--line-2);
+			color: var(--t1)
+		}
+
+		.pane-tab .dot {
+			width: 6px;
+			height: 6px;
+			flex: none;
+			border-radius: 50%;
+			background: var(--t3);
+			transition: background .15s
+		}
+
+		.pane-tab .dot.ok {
+			background: var(--ok);
+			box-shadow: 0 0 0 2px rgba(33, 181, 104, .13)
+		}
+
+		.pane-tab-name {
+			min-width: 0;
+			overflow: hidden;
+			text-overflow: ellipsis;
+			white-space: nowrap
+		}
+
+		.pane-tab .tab-split,
+		.pane-tab-x {
+			width: 17px;
+			height: 17px;
+			flex: none;
+			display: none;
+			align-items: center;
+			justify-content: center;
+			border-radius: 4px;
+			color: var(--t3)
+		}
+
+		.pane-tab:hover .tab-split,
+		.pane-tab.active .tab-split,
+		.pane-tab:hover .pane-tab-x,
+		.pane-tab.active .pane-tab-x {
+			display: flex
+		}
+
+		.pane-tab .tab-split:hover {
+			color: var(--acc);
+			background: var(--acc-soft)
+		}
+
+		.pane-tab-x:hover {
+			color: var(--err);
+			background: rgba(242, 94, 97, .12)
+		}
+
+		.pane-tab .tab-split svg,
+		.pane-tab-x svg {
+			width: 11px;
+			height: 11px
+		}
+
+		.pane-add {
+			width: 22px;
+			height: 22px;
+			flex: none;
+			display: grid;
+			place-items: center;
+			border-radius: 5px;
+			color: var(--t3);
+			transition: background .15s, color .15s
+		}
+
+		.pane-add:hover {
+			background: var(--acc-soft);
+			color: var(--acc)
+		}
+
+		.pane-add svg {
+			width: 13px;
+			height: 13px
+		}
+
+		.pane-meta {
+			margin-left: auto;
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 7px;
+			color: var(--t3);
+			font-family: var(--mono);
+			font-size: 10px;
+			white-space: nowrap
+		}
+
+		.pane-meta .pane-port {
+			margin-left: 0
+		}
+
+		.pane-body {
+			flex: 1;
+			min-height: 0;
+			display: flex;
+			flex-direction: column;
+			overflow: hidden
+		}
+
+		.session-view {
+			flex: 1;
+			min-height: 0;
+			display: flex;
+			flex-direction: column
+		}
+
+		.session-view[hidden] {
+			display: none
 		}
 
 		.console-bar {
@@ -2581,11 +2757,7 @@ body.no-session .settings-away{display:block}
 						<use href="#i-logo" />
 					</svg></span>
 			</button>
-			<div class="tabs-top" id="tabs">
-				<button class="tab-add" id="tabAdd" title="新建会话"><svg class="i">
-						<use href="#i-plus" />
-					</svg></button>
-			</div>
+			<div class="tabs-spacer"></div>
 			<div class="tb-actions">
 				<button class="icon-btn on" id="inspBtn" title="隐藏右侧边栏"><svg class="i">
 						<use href="#i-panel" />

@@ -157,25 +157,46 @@ export class SerialText {
       if (text !== undefined) return printable(text);
     }
 
-    // With no valid whole-line match, recover complete characters without inserting U+FFFD.
-    const fallback = this.decoders.get(candidates[0])!;
-    const unit = this.encoding === 'utf-16le' || this.encoding === 'utf-16be' ? 2 : 1;
+    // 整行解码失败通常只是混进了一个坏字节（线路噪声 / 丢字节）。
+    // 逐个字符恢复，并选“坏字节最少”的编码，避免整行都退化成 \xNN。
+    let best: { text: string; prefix: number; escaped: number } | undefined;
+    for (const encoding of candidates) {
+      const recovered = this.recover(data, encoding);
+      if (!best ||
+          recovered.prefix > best.prefix ||
+          (recovered.prefix === best.prefix && recovered.escaped < best.escaped)) {
+        best = recovered;
+      }
+    }
+    return best?.text ?? '';
+  }
+
+  private recover(data: Buffer, encoding: Encoding): { text: string; prefix: number; escaped: number } {
+    const decoder = this.decoders.get(encoding) ?? new TextDecoder(encoding, { fatal: true, ignoreBOM: true });
+    this.decoders.set(encoding, decoder);
+    const unit = encoding === 'utf-16le' || encoding === 'utf-16be' ? 2 : 1;
     let result = '';
+    let prefix = data.length;
+    let escaped = 0;
     for (let offset = 0; offset < data.length;) {
       let size = unit;
       let text: string | undefined;
       for (; size <= 4 && offset + size <= data.length; size += unit) {
-        text = tryDecode(fallback, data.subarray(offset, offset + size));
+        text = tryDecode(decoder, data.subarray(offset, offset + size));
         if (text !== undefined) break;
       }
       if (text === undefined) {
-        for (const byte of data.subarray(offset, offset + unit)) result += escapeByte(byte);
+        if (prefix === data.length) prefix = offset;
+        for (const byte of data.subarray(offset, offset + unit)) {
+          result += escapeByte(byte);
+          escaped++;
+        }
         offset += unit;
       } else {
         result += printable(text);
         offset += size;
       }
     }
-    return result;
+    return { text: result, prefix, escaped };
   }
 }

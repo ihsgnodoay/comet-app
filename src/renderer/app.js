@@ -39,20 +39,15 @@
   let autoScroll = true, showTs = true;
   let rxBytes = 0, txBytes = 0;
   let lastStats = null;
-  let splitLayout = { type: 'pane', sessionId: null };
-  let focusedPaneSessionId = null;
   let hexView = false;
-  const paneViews = new Map();
-  const initialPane = $('#sessionPane');
-  paneViews.set(null, {
-    root: initialPane,
-    log: $('#log'),
-    hex: $('#hexPane'),
-    name: initialPane.querySelector('.pane-name'),
-    port: initialPane.querySelector('.pane-port'),
-    dot: initialPane.querySelector('.pane-dot'),
-    close: initialPane.querySelector('.pane-close')
-  });
+  let tabSeq = 1;
+  let hueSeq = 0;
+  let groupSeq = 1;
+  const sessionMeta = new Map();   // sessionId -> { name, hue, deviceId, port }
+  const paneViews = new Map();     // sessionId -> { root, log, hex }
+  const groupViews = new Map();    // groupId -> DOM 节点
+  let layout = makeGroup();
+  let focusedGroupId = layout.id;
 
   function persist(patch) {
     comet.setSettings(patch).then(s => { settings = s; }).catch(noop);
@@ -231,6 +226,7 @@
 
   const hexCache = new Map();
   function renderHex(rows, targetSessionId = sessionId) {
+    if (!targetSessionId) return;
     hexCache.set(targetSessionId, rows || []);
     if (!hexView) return;
     paintHex(targetSessionId);
@@ -262,173 +258,283 @@
     pane.replaceChildren(frag);
   }
 
-  function makePane(paneSessionId) {
+  function makeGroup(tabs = [], active = null) {
+    return { type: 'group', id: 'g' + groupSeq++, tabs: [...tabs], active: active ?? tabs[0] ?? null };
+  }
+
+  function groupLeaves(node = layout, out = []) {
+    if (!node) return out;
+    if (node.type === 'group') out.push(node);
+    else node.children.forEach(child => groupLeaves(child, out));
+    return out;
+  }
+
+  function findGroupById(id, node = layout) {
+    if (!node) return null;
+    if (node.type === 'group') return node.id === id ? node : null;
+    for (const child of node.children) {
+      const found = findGroupById(id, child);
+      if (found) return found;
+    }
+    return null;
+  }
+
+  function findGroupBySession(id) {
+    return groupLeaves().find(group => group.tabs.includes(id)) || null;
+  }
+
+  function focusedGroup() {
+    return findGroupById(focusedGroupId) || groupLeaves()[0] || null;
+  }
+
+  function mapGroup(node, id, replace) {
+    if (!node) return node;
+    if (node.type === 'group') return node.id === id ? replace(node) : node;
+    return { ...node, children: node.children.map(child => mapGroup(child, id, replace)) };
+  }
+
+  function removeGroupFromTree(node, id) {
+    if (!node) return null;
+    if (node.type === 'group') return node.id === id ? null : node;
+    const children = node.children.map(child => removeGroupFromTree(child, id)).filter(Boolean);
+    if (!children.length) return null;
+    if (children.length === 1) return children[0];
+    return { ...node, children };
+  }
+
+  function updateFocusStyles() {
+    $$('#splitWorkspace .session-pane').forEach(el => el.classList.toggle('focused', el.dataset.group === focusedGroupId));
+    $$('#splitWorkspace .pane-tab').forEach(tab => {
+      const group = findGroupById(tab.dataset.group);
+      tab.classList.toggle('active', !!group && group.active === tab.dataset.session);
+    });
+  }
+
+  function ensureGroupDom(group) {
+    let dom = groupViews.get(group.id);
+    if (dom) return dom;
     const root = document.createElement('div');
     root.className = 'session-pane';
-    root.dataset.session = paneSessionId || '';
-    const head = document.createElement('div');
-    head.className = 'pane-head';
-    head.innerHTML = '<span class="pane-dot"></span><span class="pane-name"></span><span class="pane-port"></span><button class="pane-close" title="关闭分栏" aria-label="关闭分栏">' + icon('i-x') + '</button>';
+    root.dataset.group = group.id;
+    const bar = document.createElement('div');
+    bar.className = 'pane-tabs';
+    const list = document.createElement('div');
+    list.className = 'pane-tab-list';
+    const meta = document.createElement('div');
+    meta.className = 'pane-meta';
+    meta.innerHTML = '<span class="pane-dot"></span><span class="pane-port"></span><button class="pane-close" title="关闭分栏（会话保留）" aria-label="关闭分栏">' + icon('i-x') + '</button>';
+    bar.append(list, meta);
+    const body = document.createElement('div');
+    body.className = 'pane-body';
+    root.append(bar, body);
+    dom = {
+      root,
+      list,
+      body,
+      dot: meta.querySelector('.pane-dot'),
+      port: meta.querySelector('.pane-port'),
+      close: meta.querySelector('.pane-close')
+    };
+    groupViews.set(group.id, dom);
+    return dom;
+  }
+
+  function ensureSessionView(id) {
+    let view = paneViews.get(id);
+    if (view) return view;
+    const root = document.createElement('div');
+    root.className = 'session-view';
+    root.dataset.session = id;
     const log = document.createElement('div');
     log.className = 'log';
     log.innerHTML = '<div class="cursor-line"><span class="caret"></span><span class="cursor-hint">等待数据…</span></div>';
     const hex = document.createElement('div');
     hex.className = 'hexpane';
     hex.innerHTML = '<div class="hex-head"><span>OFFSET</span><span>HEX</span><span>ASCII</span></div>';
-    root.append(head, log, hex);
-    const pane = {
-      root,
-      log,
-      hex,
-      name: head.querySelector('.pane-name'),
-      port: head.querySelector('.pane-port'),
-      dot: head.querySelector('.pane-dot'),
-      close: head.querySelector('.pane-close')
-    };
-    paneViews.set(paneSessionId, pane);
-    updatePaneHeading(paneSessionId);
-    return pane;
+    root.append(log, hex);
+    view = { root, log, hex };
+    paneViews.set(id, view);
+    return view;
   }
 
-  function getPane(sessionId) {
-    return paneViews.get(sessionId) || makePane(sessionId);
+  function renderTab(group, id) {
+    const meta = sessionMeta.get(id) || { name: '会话', hue: 215 };
+    const tab = document.createElement('button');
+    tab.className = 'pane-tab';
+    tab.dataset.session = id;
+    tab.dataset.group = group.id;
+    tab.style.setProperty('--h', meta.hue ?? 215);
+    tab.title = (meta.name || '会话') + ' · 右键选择分栏方向';
+    if (group.active === id) tab.classList.add('active');
+    tab.innerHTML = '<span class="dot"></span><span class="pane-tab-name"></span><span class="tab-split" title="向右分栏显示">' + icon('i-split') + '</span><span class="pane-tab-x" title="关闭会话">' + icon('i-x') + '</span>';
+    tab.querySelector('.pane-tab-name').textContent = meta.name || '会话';
+    tab.querySelector('.dot').classList.toggle('ok', isSessionConnected(id));
+    return tab;
   }
 
-  function rekeyPane(fromSession, toSession) {
-    const pane = paneViews.get(fromSession);
-    if (!pane || paneViews.has(toSession)) return;
-    paneViews.delete(fromSession);
-    paneViews.set(toSession, pane);
-    pane.root.dataset.session = toSession || '';
+  function renderGroup(group) {
+    const dom = ensureGroupDom(group);
+    dom.root.dataset.group = group.id;
+    dom.list.replaceChildren();
+    group.tabs.forEach(id => dom.list.appendChild(renderTab(group, id)));
+    const add = document.createElement('button');
+    add.className = 'pane-add';
+    add.dataset.group = group.id;
+    add.title = '在此分组新建会话';
+    add.innerHTML = icon('i-plus');
+    dom.list.appendChild(add);
+
+    group.tabs.forEach(id => {
+      const view = ensureSessionView(id);
+      if (view.root.parentElement !== dom.body) dom.body.appendChild(view.root);
+      view.root.hidden = id !== group.active;
+      view.log.classList.toggle('off', hexView);
+      view.hex.classList.toggle('on', hexView);
+      view.log.classList.toggle('timestamps-hidden', !showTs);
+    });
+
+    const status = connections.get(group.active);
+    dom.dot.classList.toggle('ok', !!status?.connected);
+    dom.port.textContent = status?.config?.path || sessionMeta.get(group.active)?.port || '';
+    dom.close.hidden = groupLeaves().length <= 1;
+    dom.root.classList.toggle('focused', group.id === focusedGroupId);
+    return dom.root;
   }
 
-  function updatePaneHeading(sessionId) {
-    const pane = paneViews.get(sessionId);
-    if (!pane) return;
-    const tab = tabs().find(item => item.dataset.session === sessionId);
-    pane.name.textContent = tab?.dataset.full || (sessionId ? '会话' : '会话日志');
-    const status = connections.get(sessionId);
-    pane.dot.classList.toggle('ok', !!status?.connected);
-    pane.port.textContent = status?.config?.path || '';
-    pane.close.hidden = treeLeafCount(splitLayout) <= 1;
-    pane.root.classList.toggle('focused', sessionId === focusedPaneSessionId);
-    pane.log.classList.toggle('off', hexView);
-    pane.hex.classList.toggle('on', hexView);
-    pane.log.classList.toggle('timestamps-hidden', !showTs);
-  }
-
-  function treeLeafCount(tree) {
-    if (!tree) return 0;
-    return tree.type === 'pane' ? 1 : tree.children.reduce((sum, child) => sum + treeLeafCount(child), 0);
-  }
-
-  function treeHasSession(tree, sessionId) {
-    if (!tree) return false;
-    if (tree.type === 'pane') return tree.sessionId === sessionId;
-    return tree.children.some(child => treeHasSession(child, sessionId));
-  }
-
-  function firstTreeSession(tree) {
-    if (!tree) return null;
-    if (tree.type === 'pane') return tree.sessionId;
-    for (const child of tree.children) {
-      const id = firstTreeSession(child);
-      if (id !== null) return id;
-    }
-    return null;
-  }
-
-  function replaceTreeSession(tree, sessionId, replacement) {
-    if (!tree) return tree;
-    if (tree.type === 'pane') return tree.sessionId === sessionId ? replacement : tree;
-    return { ...tree, children: tree.children.map(child => replaceTreeSession(child, sessionId, replacement)) };
-  }
-
-  function removeTreeSession(tree, sessionId) {
-    if (!tree) return null;
-    if (tree.type === 'pane') return tree.sessionId === sessionId ? null : tree;
-    const children = tree.children.map(child => removeTreeSession(child, sessionId)).filter(Boolean);
-    if (children.length === 0) return null;
-    if (children.length === 1) return children[0];
-    return { ...tree, children };
-  }
-
-  function renderSplitLayout() {
+  function renderLayout() {
+    if (!layout) layout = makeGroup();
+    if (!findGroupById(focusedGroupId)) focusedGroupId = groupLeaves()[0]?.id || null;
     const workspace = $('#splitWorkspace');
     workspace.replaceChildren();
-    const append = (tree, host) => {
-      if (tree.type === 'pane') {
-        host.appendChild(getPane(tree.sessionId).root);
-        updatePaneHeading(tree.sessionId);
-        return;
+    const append = (node, host) => {
+      if (node.type === 'split') {
+        const el = document.createElement('div');
+        el.className = 'split-group ' + node.direction;
+        node.children.forEach(child => append(child, el));
+        host.appendChild(el);
+      } else {
+        host.appendChild(renderGroup(node));
       }
-      const group = document.createElement('div');
-      group.className = 'split-group ' + tree.direction;
-      tree.children.forEach(child => append(child, group));
-      host.appendChild(group);
     };
-    append(splitLayout, workspace);
-  }
-
-  function replaceFocusedPane(sessionId) {
-    if (treeHasSession(splitLayout, sessionId)) {
-      focusedPaneSessionId = sessionId;
-    } else {
-      const previous = focusedPaneSessionId ?? firstTreeSession(splitLayout);
-      splitLayout = replaceTreeSession(splitLayout, previous, { type: 'pane', sessionId });
-      if (previous === null) rekeyPane(null, sessionId);
-      focusedPaneSessionId = sessionId;
-      for (const [id, pane] of paneViews) {
-        if (id !== null && !treeHasSession(splitLayout, id)) {
-          pane.root.remove();
-          paneViews.delete(id);
-        }
+    append(layout, workspace);
+    const alive = new Set(groupLeaves().map(group => group.id));
+    for (const [id, dom] of groupViews) {
+      if (!alive.has(id)) {
+        dom.root.remove();
+        groupViews.delete(id);
       }
     }
-    renderSplitLayout();
+    updateFocusStyles();
+    syncEmpty();
   }
 
-  function splitSession(tab, direction) {
-    const targetSession = tab.dataset.session;
-    if (treeHasSession(splitLayout, targetSession)) {
-      void activateTab(tab);
+  function refreshGroupDom(group) {
+    const dom = groupViews.get(group.id);
+    if (!dom) return;
+    dom.list.querySelectorAll('.pane-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.session === group.active));
+    group.tabs.forEach(id => {
+      const view = paneViews.get(id);
+      if (view && view.root.parentElement === dom.body) view.root.hidden = id !== group.active;
+    });
+    const status = connections.get(group.active);
+    dom.dot.classList.toggle('ok', !!status?.connected);
+    dom.port.textContent = status?.config?.path || sessionMeta.get(group.active)?.port || '';
+    dom.close.hidden = groupLeaves().length <= 1;
+    dom.root.classList.toggle('focused', group.id === focusedGroupId);
+  }
+
+  function refreshGroupMeta() {
+    groupLeaves().forEach(refreshGroupDom);
+  }
+
+  function updateSessionTab(id) {
+    const tab = tabFor(id);
+    if (!tab) return;
+    const meta = sessionMeta.get(id);
+    if (meta) tab.querySelector('.pane-tab-name').textContent = meta.name;
+    tab.querySelector('.dot').classList.toggle('ok', isSessionConnected(id));
+  }
+
+  function splitSession(target, direction) {
+    const id = typeof target === 'string' ? target : target?.dataset.session;
+    if (!id) return;
+    const group = findGroupBySession(id);
+    if (!group) return;
+    if (group.tabs.length <= 1) {
+      toast('同一分组只有一个会话 · 先新建一个会话再分栏');
       return;
     }
-    const currentSession = focusedPaneSessionId ?? firstTreeSession(splitLayout);
-    if (currentSession === null) {
-      splitLayout = { type: 'pane', sessionId: targetSession };
-      rekeyPane(null, targetSession);
-    } else {
-      const axis = direction === 'left' || direction === 'right' ? 'horizontal' : 'vertical';
-      const newPane = { type: 'pane', sessionId: targetSession };
-      const currentPane = { type: 'pane', sessionId: currentSession };
-      const before = direction === 'left' || direction === 'up';
-      splitLayout = replaceTreeSession(splitLayout, currentSession, {
-        type: 'group',
-        direction: axis,
-        children: before ? [newPane, currentPane] : [currentPane, newPane]
-      });
+    const index = group.tabs.indexOf(id);
+    const remaining = group.tabs.filter(tabId => tabId !== id);
+    const source = {
+      ...group,
+      tabs: remaining,
+      active: group.active === id ? remaining[Math.min(index, remaining.length - 1)] : group.active
+    };
+    const created = makeGroup([id], id);
+    const horizontal = direction === 'left' || direction === 'right';
+    const before = direction === 'left' || direction === 'up';
+    layout = mapGroup(layout, group.id, () => ({
+      type: 'split',
+      direction: horizontal ? 'horizontal' : 'vertical',
+      children: before ? [created, source] : [source, created]
+    }));
+    focusedGroupId = created.id;
+    renderLayout();
+    void activateSession(id);
+    toast('已分栏显示「' + (sessionMeta.get(id)?.name || id) + '」');
+  }
+
+  function closeGroup(groupId) {
+    const groups = groupLeaves();
+    if (groups.length <= 1) return;
+    const index = groups.findIndex(group => group.id === groupId);
+    if (index < 0) return;
+    const closing = groups[index];
+    const target = groups[index > 0 ? index - 1 : index + 1];
+    target.tabs.push(...closing.tabs);
+    if (!target.active) target.active = closing.active || target.tabs[0] || null;
+    layout = removeGroupFromTree(layout, closing.id) || makeGroup(target.tabs, target.active);
+    groupViews.get(closing.id)?.root.remove();
+    groupViews.delete(closing.id);
+    focusedGroupId = target.id;
+    renderLayout();
+    if (target.active) void activateSession(target.active);
+    toast('已关闭分栏 · 会话合并到相邻分组');
+  }
+
+  function removeTabFromGroup(id) {
+    const group = findGroupBySession(id);
+    if (!group) return;
+    const index = group.tabs.indexOf(id);
+    group.tabs = group.tabs.filter(tabId => tabId !== id);
+    if (!group.tabs.length) {
+      const groups = groupLeaves();
+      const position = groups.indexOf(group);
+      layout = removeGroupFromTree(layout, group.id);
+      const rest = groupLeaves();
+      if (!rest.length) {
+        layout = makeGroup();
+        focusedGroupId = layout.id;
+        return;
+      }
+      const next = rest[Math.min(Math.max(position, 0), rest.length - 1)];
+      focusedGroupId = next.id;
+      if (!next.active) next.active = next.tabs[0] || null;
+    } else if (group.active === id) {
+      group.active = group.tabs[Math.min(Math.max(index, 0), group.tabs.length - 1)];
     }
-    focusedPaneSessionId = targetSession;
-    renderSplitLayout();
-    void activateTab(tab);
   }
 
-  function removePane(targetSession) {
-    if (treeLeafCount(splitLayout) <= 1) return;
-    splitLayout = removeTreeSession(splitLayout, targetSession) || { type: 'pane', sessionId: null };
-    paneViews.delete(targetSession);
-    if (focusedPaneSessionId === targetSession) focusedPaneSessionId = firstTreeSession(splitLayout);
-    renderSplitLayout();
-    const tab = tabs().find(item => item.dataset.session === focusedPaneSessionId);
-    if (tab) void activateTab(tab);
-  }
-
-  function removeSessionPane(targetSession) {
-    splitLayout = removeTreeSession(splitLayout, targetSession) || { type: 'pane', sessionId: null };
-    paneViews.delete(targetSession);
-    if (focusedPaneSessionId === targetSession) focusedPaneSessionId = firstTreeSession(splitLayout);
-    renderSplitLayout();
+  function removeSessionView(id) {
+    const view = paneViews.get(id);
+    if (view) {
+      view.root.remove();
+      paneViews.delete(id);
+    }
+    lineQueues.delete(id);
+    hexCache.delete(id);
+    sessionMeta.delete(id);
   }
 
   function renderPorts() {
@@ -477,13 +583,14 @@
   }
 
   /* ---------------- 设备 / 快捷指令 ---------------- */
-  function tabs() { return $$('#tabs .tab'); }
+  function tabs() { return $$('#splitWorkspace .pane-tab'); }
+  function tabFor(id) { return tabs().find(tab => tab.dataset.session === id) || null; }
 
-  /** 设备栏高亮：以点选的会话为准，否则跟随当前活动标签绑定的会话 */
+  /** 设备栏高亮：以点选的会话为准，否则跟随当前活动会话绑定的设备 */
   function refreshDeviceActive() {
-    const tab = $('#tabs .tab.active');
-    const id = selDeviceId || (tab && tab.dataset.deviceId) || null;
-    const port = !id && tab ? tab.dataset.port : null;
+    const meta = sessionId ? sessionMeta.get(sessionId) : null;
+    const id = selDeviceId || meta?.deviceId || null;
+    const port = !id && meta?.port;
     $$('#devList .dev').forEach(b => {
       b.classList.toggle('active', !!id && b.dataset.id === id || !id && !!port && b.dataset.port === port);
     });
@@ -624,7 +731,10 @@
 
   function openDevice(d, showConfig = false) {
     if (connectionBusy) return;
-    const owner = tabs().find(t => t.dataset.deviceId === d.id && isSessionConnected(t.dataset.session));
+    const owner = tabs().find(t => {
+      const meta = sessionMeta.get(t.dataset.session);
+      return meta?.deviceId === d.id && isSessionConnected(t.dataset.session);
+    });
     if (!owner) {
       if (!sessionDraft || selDeviceId !== d.id) enterEmpty(d);
       return;
@@ -632,13 +742,13 @@
     setNav(false, true);
     showView(showConfig ? 'settings' : 'devices');
     if (sessionId !== owner.dataset.session) {
-      return activateTab(owner).catch(err => toast('打开会话失败：' + err.message));
+      return activateSession(owner.dataset.session).catch(err => toast('打开会话失败：' + err.message));
     }
   }
 
   /** 删除设备栏里的会话：同时关闭它的标签；已连接的要再点一次确认 */
   async function removeDevice(d) {
-    const tab = tabs().find(t => t.dataset.deviceId === d.id);
+    const tab = tabs().find(t => sessionMeta.get(t.dataset.session)?.deviceId === d.id);
     if (tab && isSessionConnected(tab.dataset.session) && armRemove !== d.id) {
       armRemove = d.id;
       $$('#devList .dev-x').forEach(x => x.classList.toggle('arm', x.parentElement.dataset.id === d.id));
@@ -659,13 +769,19 @@
 
   /** 连接成功后：把当前标签绑定到设备栏里的会话（没有就新建一条），标签名跟随设备名 */
   async function bindDeviceToTab(tab, cfg, name = typedName()) {
-    const d = await upsertDevice(cfg, name || tab.dataset.full, tab.dataset.deviceId);
-    tab.dataset.deviceId = d.id;
-    tab.dataset.port = d.port;
-    if (tab.dataset.full !== d.name) renameTab(tab, d.name);
-    if (tab.dataset.session === sessionId) selDeviceId = d.id;
+    const id = tab.dataset.session;
+    const meta = sessionMeta.get(id) || { name: name || cfg.path, hue: HUES[hueSeq++ % HUES.length] };
+    const d = await upsertDevice(cfg, name || meta.name, meta.deviceId);
+    meta.deviceId = d.id;
+    meta.port = d.port;
+    if (meta.name !== d.name) {
+      meta.name = d.name;
+      updateSessionTab(id);
+    }
+    sessionMeta.set(id, meta);
+    if (id === sessionId) selDeviceId = d.id;
     renderDevices();
-    if (tab.dataset.session === sessionId) fillConfig(d);
+    if (id === sessionId) fillConfig(d);
   }
 
   /** 设备栏的 +：新建设备。只把表单清出来让你填，不建标签、不连接 */
@@ -716,7 +832,7 @@
     connected = connections.size > 0;
     document.body.classList.toggle('port-connected', connected);
     syncConnectionIndicators();
-    for (const id of paneViews.keys()) updatePaneHeading(id);
+    refreshGroupMeta();
     syncConnectionControls();
     const activeStatus = connections.get(sessionId);
     const statusToShow = activeStatus || connections.values().next().value;
@@ -739,13 +855,17 @@
   }
 
   function syncConnectionIndicators() {
-    const connectedTabs = new Set(tabs().filter(tab => isSessionConnected(tab.dataset.session)));
-    tabs().forEach(tab => tab.querySelector('.dot').classList.toggle('ok', connectedTabs.has(tab)));
+    tabs().forEach(tab => {
+      const dot = tab.querySelector('.dot');
+      if (dot) dot.classList.toggle('ok', isSessionConnected(tab.dataset.session));
+    });
     $$('#devList .dev').forEach(device => {
       const owner = tabs().find(tab =>
-        tab.dataset.deviceId === device.dataset.id && isSessionConnected(tab.dataset.session));
+        sessionMeta.get(tab.dataset.session)?.deviceId === device.dataset.id &&
+        isSessionConnected(tab.dataset.session));
       device.querySelector('.dev-dot').classList.toggle('ok', !!owner);
     });
+    refreshGroupMeta();
   }
 
   function isSessionConnected(id) {
@@ -804,15 +924,18 @@
     const cfg = readConfig();
     const name = typedName();
     if (!cfg.path) { toast('未发现串口设备 · 先接入开发板或 USB 转串口，再点「刷新端口」'); return; }
-    let tab = $('#tabs .tab.active');
+    let tab = tabFor(sessionId);
     const fromDraft = sessionDraft;
     const known = devices.find(d => d.id === selDeviceId);
-    if (known && tab?.dataset.deviceId !== known.id) tab = tabs().find(t => t.dataset.deviceId === known.id);
+    if (known) {
+      const knownTab = tabs().find(t => sessionMeta.get(t.dataset.session)?.deviceId === known.id);
+      if (knownTab) tab = knownTab;
+    }
     let fresh = false;
     if (!tab) {
       fresh = true;
       tab = await addTab(name || known?.name || cfg.path, known, true);
-    } else if (tab.dataset.session !== sessionId) await activateTab(tab);
+    } else if (tab.dataset.session !== sessionId) await activateSession(tab.dataset.session);
     const s = await comet.connect(cfg, tab.dataset.session);
     // 空状态下连接失败：把刚建的标签撤掉，用户留在居中的连接设置上直接看到原因
     const error = s.error || (!s.connected || s.sessionId !== tab.dataset.session ? '此会话未连接串口' : '');
@@ -969,7 +1092,7 @@
     $('.empty-title').textContent = device ? '串口会话配置' : '新建串口会话';
     $('#emptyErr').textContent = '';
     $('#emptyErr').classList.remove('on');
-    $$('#tabs .tab').forEach(tab => tab.classList.remove('active'));
+    $$('.pane-tab').forEach(tab => tab.classList.remove('active'));
     hideTabTip();
     $('#mRx').innerHTML = '0<small>B</small>';
     $('#mTx').innerHTML = '0<small>B</small>';
@@ -1008,11 +1131,11 @@
   tabTip.className = 'tab-tip';
   document.body.appendChild(tabTip);
   const HUES = [215, 170, 262, 28, 335, 95];
-  let tabSeq = 1;
 
   function showTabTip(el) {
-    tabTip.textContent = el.dataset.full || el.querySelector('.tab-name')?.textContent || '';
-    if (el.dataset.port) { const s = document.createElement('span'); s.className = 'tip-port'; s.textContent = el.dataset.port; tabTip.appendChild(s); }
+    const meta = sessionMeta.get(el.dataset.session) || {};
+    tabTip.textContent = meta.name || el.querySelector('.pane-tab-name')?.textContent || '';
+    if (meta.port) { const s = document.createElement('span'); s.className = 'tip-port'; s.textContent = meta.port; tabTip.appendChild(s); }
     const r = el.getBoundingClientRect();
     tabTip.style.left = (r.left + r.width / 2) + 'px';
     tabTip.style.top = (r.bottom + 8) + 'px';
@@ -1020,18 +1143,20 @@
   }
   function hideTabTip() { tabTip.classList.remove('on'); }
 
-  async function activateTab(tab) {
-    if (!tab) return;
+  async function activateSession(id) {
+    if (!id) return;
+    const group = findGroupBySession(id);
+    if (!group) return;
     sessionDraft = false;
-    const id = tab.dataset.session;
-    replaceFocusedPane(id);
-    $$('#tabs .tab').forEach(t => t.classList.remove('active'));
-    tab.classList.add('active');
-    hideTabTip();
+    group.active = id;
+    focusedGroupId = group.id;
     sessionId = id;
+    hideTabTip();
+    for (const item of groupLeaves()) refreshGroupDom(item);
     syncConnectionIndicators();
     syncConnectionControls();
-    selDeviceId = tab.dataset.deviceId || null;
+    const meta = sessionMeta.get(id);
+    selDeviceId = meta?.deviceId || null;
     const device = devices.find(d => d.id === selDeviceId);
     if (device) fillConfig(device);
     syncEmpty();
@@ -1044,61 +1169,68 @@
   }
 
   function renameTab(tab, name) {
-    tab.dataset.full = name;
-    tab.querySelector('.tab-name').textContent = name;
-    updatePaneHeading(tab.dataset.session);
+    const id = typeof tab === 'string' ? tab : tab?.dataset.session;
+    if (!id) return;
+    const meta = sessionMeta.get(id);
+    if (meta) meta.name = name;
+    const el = tabFor(id);
+    if (el) el.querySelector('.pane-tab-name').textContent = name;
   }
 
   /**
-   * 新建会话标签。device 可选：传入已保存的会话时直接绑定它的名字 / 端口。
+   * 新建会话标签，加入当前分组。device 可选：传入已保存的会话时直接绑定它的名字 / 端口。
    * 返回新建的标签元素。
    */
   async function addTab(name, device, silent) {
     sessionDraft = false;
     const label = name || ('新会话 ' + tabSeq);
-    const hue = HUES[tabs().length % HUES.length];
     const sid = await comet.newSession(label);
-    const t = document.createElement('button');
-    t.className = 'tab';
-    t.dataset.full = label;
-    t.dataset.session = sid;
-    t.title = '单击切换 · 右键分栏显示';
-    t.style.setProperty('--h', hue);
-    t.innerHTML = '<span class="tab-ico">' + icon('i-terminal') + '<span class="dot"></span></span><span class="tab-name"></span><span class="tab-split" title="向右分栏显示">' + icon('i-split') + '</span><span class="x">' + icon('i-x') + '</span>';
-    t.querySelector('.tab-name').textContent = label;
-    if (device) {
-      t.dataset.deviceId = device.id;
-      t.dataset.port = device.port;
-    }
-    $('#tabs').insertBefore(t, $('#tabAdd'));
     tabSeq++;
-    await activateTab(t);
+    sessionMeta.set(sid, {
+      name: label,
+      hue: HUES[hueSeq++ % HUES.length],
+      deviceId: device?.id,
+      port: device?.port
+    });
+    let group = focusedGroup();
+    if (!group) {
+      group = makeGroup();
+      layout = group;
+    }
+    group.tabs.push(sid);
+    group.active = sid;
+    focusedGroupId = group.id;
+    renderLayout();
+    await activateSession(sid);
     if (!silent) toast('已新建会话「' + label + '」· 在连接设置里选好参数再连接');
-    return t;
+    return tabFor(sid);
   }
 
   /**
    * 关闭会话标签。最后一个也可以关：关掉后回到空状态，主窗口显示串口配置。
    * 只断开当前会话的串口，其他会话的串口连接不受影响。
    */
-  async function closeTab(tab, silent) {
-    const all = tabs();
-    const idx = all.indexOf(tab);
+  async function closeTab(target, silent) {
+    const id = typeof target === 'string' ? target : target?.dataset.session;
+    if (!id) return false;
     try {
-      await comet.closeSession(tab.dataset.session);
+      await comet.closeSession(id);
     } catch (err) {
       toast('关闭会话失败：' + err.message);
       return false;
     }
-    removeSessionPane(tab.dataset.session);
-    tab.remove();
+    removeTabFromGroup(id);
+    removeSessionView(id);
+    renderLayout();
     const rest = tabs();
     if (!rest.length) {
       enterEmpty();
       if (!silent) toast('会话已全部关闭 · 主窗口显示连接设置');
       return true;
     }
-    await activateTab(rest[Math.min(idx, rest.length - 1)]);
+    const next = focusedGroup()?.active || rest[0].dataset.session;
+    if (next && next !== sessionId) await activateSession(next);
+    else refreshGroupMeta();
     return true;
   }
 
@@ -1185,26 +1317,60 @@
       }
     }));
 
-    // 标签
-    $('#tabs').addEventListener('click', async e => {
+    // 分栏标签：点击切换、右键分栏、× 关闭会话
+    const splitWorkspace = $('#splitWorkspace');
+    splitWorkspace.addEventListener('click', async e => {
       if (connectionBusy) return;
+      const add = e.target.closest('.pane-add');
+      if (add) {
+        e.stopPropagation();
+        const group = findGroupById(add.dataset.group);
+        if (group) focusedGroupId = group.id;
+        startNewSession();
+        return;
+      }
       const split = e.target.closest('.tab-split');
       if (split) {
         e.stopPropagation();
-        splitSession(split.closest('.tab'), 'right');
+        splitSession(split.closest('.pane-tab').dataset.session, 'right');
         return;
       }
-      const x = e.target.closest('.x');
-      if (x) {
-        const tab = x.closest('.tab');
-        await closeTab(tab);
+      const close = e.target.closest('.pane-tab-x');
+      if (close) {
+        e.stopPropagation();
+        await closeTab(close.closest('.pane-tab'));
         return;
       }
-      const tab = e.target.closest('.tab');
-      if (tab && !tab.classList.contains('active')) await activateTab(tab);
+      const groupClose = e.target.closest('.pane-close');
+      if (groupClose) {
+        e.stopPropagation();
+        closeGroup(groupClose.closest('.session-pane').dataset.group);
+        return;
+      }
+      const tab = e.target.closest('.pane-tab');
+      if (tab) {
+        e.stopPropagation();
+        if (tab.dataset.session !== sessionId) await activateSession(tab.dataset.session);
+        else {
+          focusedGroupId = tab.dataset.group;
+          updateFocusStyles();
+          refreshGroupMeta();
+        }
+        return;
+      }
+      const pane = e.target.closest('.session-pane');
+      if (!pane) return;
+      const group = findGroupById(pane.dataset.group);
+      if (!group) return;
+      if (group.active && group.active !== sessionId) await activateSession(group.active);
+      else {
+        focusedGroupId = group.id;
+        updateFocusStyles();
+        refreshGroupMeta();
+      }
     });
-    $('#tabs').addEventListener('contextmenu', e => {
-      const tab = e.target.closest('.tab');
+    splitWorkspace.addEventListener('contextmenu', e => {
+      const tab = e.target.closest('.pane-tab');
       if (!tab) return;
       e.preventDefault();
       const menu = $('#tabContextMenu');
@@ -1217,40 +1383,32 @@
     });
     $('#tabContextMenu').addEventListener('click', e => {
       const action = e.target.closest('[data-split-direction]');
-      const tab = tabs().find(item => item.dataset.session === $('#tabContextMenu').dataset.session);
+      const target = $('#tabContextMenu').dataset.session;
       $('#tabContextMenu').hidden = true;
-      if (action && tab) splitSession(tab, action.dataset.splitDirection);
+      if (action && target) splitSession(target, action.dataset.splitDirection);
     });
     document.addEventListener('pointerdown', e => {
       if (!e.target.closest('#tabContextMenu')) $('#tabContextMenu').hidden = true;
     });
-    $('#splitWorkspace').addEventListener('click', e => {
-      const paneEl = e.target.closest('.session-pane');
-      if (!paneEl) return;
-      const paneSession = paneEl.dataset.session || null;
-      if (e.target.closest('.pane-close')) {
-        removePane(paneSession);
-        return;
-      }
-      if (paneSession === sessionId) {
-        focusedPaneSessionId = paneSession;
-        for (const id of paneViews.keys()) updatePaneHeading(id);
-        return;
-      }
-      const tab = tabs().find(item => item.dataset.session === paneSession);
-      if (tab) void activateTab(tab);
+    splitWorkspace.addEventListener('mouseover', e => {
+      const tab = e.target.closest('.pane-tab');
+      if (tab && !e.target.closest('.pane-tab-x') && !e.target.closest('.tab-split')) showTabTip(tab);
     });
-    $('#tabs').addEventListener('mouseover', e => { const t = e.target.closest('.tab'); if (t && !e.target.closest('.x')) showTabTip(t); });
-    $('#tabs').addEventListener('mouseout', e => { const t = e.target.closest('.tab'); if (t && !t.contains(e.relatedTarget)) hideTabTip(); });
-    $('#tabAdd').addEventListener('click', startNewSession);
+    splitWorkspace.addEventListener('mouseout', e => {
+      const tab = e.target.closest('.pane-tab');
+      if (tab && !tab.contains(e.relatedTarget)) hideTabTip();
+    });
 
     // 视图 / 过滤 / 选项
     $$('#viewSeg button').forEach(b => b.addEventListener('click', () => {
       $$('#viewSeg button').forEach(x => x.classList.remove('on'));
       b.classList.add('on');
       hexView = b.dataset.view === 'hex';
-      for (const id of paneViews.keys()) updatePaneHeading(id);
-      if (hexView) for (const id of paneViews.keys()) paintHex(id);
+      for (const [id, view] of paneViews) {
+        view.log.classList.toggle('off', hexView);
+        view.hex.classList.toggle('on', hexView);
+        if (hexView) paintHex(id);
+      }
       toast(hexView ? 'HEX 视图' : '文本视图');
     }));
     $$('.chip[data-filter]').forEach(c => c.addEventListener('click', () => {
@@ -1405,8 +1563,7 @@
     setSelect($('#fReceiveEncoding'), settings.serial.receiveEncoding ?? 'auto');
 
     // 清掉原型里的静态演示数据，界面从真实后端的干净状态开始
-    paneViews.get(null).log.querySelectorAll('.ln').forEach(line => line.remove());
-    renderHex([]);
+    renderLayout();
     $('#mRx').innerHTML = '0<small>B</small>';
     $('#mTx').innerHTML = '0<small>B</small>';
     $('#sbRx').textContent = '0';
@@ -1443,6 +1600,17 @@
 
     applyStatus(await comet.getStatus());
     window.__cometBootDone = true;
+  }
+
+  // 无窗口冒烟测试专用：仅 URL 带 smoke=1 时暴露，正式启动不挂调试接口
+  if (new URLSearchParams(location.search).get('smoke') === '1') {
+    window.__cometTest = {
+      addTab,
+      splitSession,
+      closeGroup,
+      closeTab,
+      groups: () => groupLeaves().map(group => ({ id: group.id, tabs: [...group.tabs], active: group.active }))
+    };
   }
 
   boot().catch(err => {
