@@ -12,6 +12,7 @@
     "dev": "npm run build && node scripts/dev.js",
     "start": "electron .",
     "dist": "npm run build && electron-builder --win",
+    "dist:portable": "npm run build && electron-builder --win portable",
     "postinstall": "electron-builder install-app-deps"
   },
   "dependencies": {
