@@ -186,11 +186,6 @@
 			overflow: hidden
 		}
 
-		.tabs-spacer {
-			flex: 1;
-			min-width: 0
-		}
-
 		.kbd {
 			font-family: var(--mono);
 			font-size: 10px;
@@ -868,32 +863,6 @@
 			transition: opacity .15s, background .15s, color .15s
 		}
 
-		.tab .tab-split {
-			flex: none;
-			display: flex;
-			align-items: center;
-			padding: 3px;
-			border-radius: 4px;
-			color: rgba(190, 203, 228, .55);
-			opacity: 0;
-			transition: opacity .15s, background .15s, color .15s
-		}
-
-		.tab:hover .tab-split,
-		.tab.active .tab-split {
-			opacity: 1
-		}
-
-		.tab .tab-split:hover {
-			background: var(--acc-soft);
-			color: var(--acc)
-		}
-
-		.tab .tab-split svg {
-			width: 12px;
-			height: 12px
-		}
-
 		.tab:hover .x,
 		.tab.active .x {
 			opacity: 1
@@ -1205,16 +1174,45 @@
 			background: var(--bg-1)
 		}
 
-		.split-group.horizontal > :not(:first-child) {
-			border-left: 1px solid var(--line)
+		/* 分栏时使用卡片式窗口：圆角、描边、间距和阴影 */
+		.split-workspace.split-multi {
+			gap: 8px;
+			padding: 4px 6px 6px
 		}
 
-		.split-group.vertical > :not(:first-child) {
-			border-top: 1px solid var(--line)
+		.split-workspace.split-multi .split-group {
+			gap: 8px
 		}
 
-		.session-pane.focused {
-			box-shadow: inset 0 0 0 1px var(--acc-soft)
+		.split-workspace.split-multi .session-pane {
+			border: 1px solid var(--line-2);
+			border-radius: 10px;
+			background: var(--bg-1);
+			box-shadow: 0 2px 10px rgba(0, 0, 0, .22);
+			overflow: hidden;
+			transition: border-color .15s, box-shadow .15s
+		}
+
+		.split-workspace.split-multi .session-pane.focused {
+			border-color: color-mix(in srgb, var(--acc) 45%, transparent);
+			box-shadow: 0 2px 12px rgba(0, 0, 0, .26), 0 0 0 1px var(--acc-soft)
+		}
+
+		.split-workspace.split-multi .pane-head {
+			height: 30px;
+			background: var(--bg-2)
+		}
+
+		.split-workspace.split-multi .log {
+			padding-top: 8px
+		}
+
+		body[data-tone="light"] .split-workspace.split-multi .session-pane {
+			box-shadow: 0 2px 8px rgba(20, 40, 80, .08)
+		}
+
+		body[data-tone="light"] .split-workspace.split-multi .session-pane.focused {
+			box-shadow: 0 2px 10px rgba(20, 40, 80, .13), 0 0 0 1px var(--acc-soft)
 		}
 
 		.pane-head {
@@ -1233,6 +1231,10 @@
 		.pane-head:hover {
 			color: var(--t1);
 			background: var(--bg-2)
+		}
+
+		.pane-head[hidden] {
+			display: none
 		}
 
 		.pane-dot {
@@ -1261,6 +1263,124 @@
 			color: var(--t3)
 		}
 
+		.pane-filters {
+			display: flex;
+			align-items: center;
+			gap: 2px;
+			flex: none
+		}
+
+		.pane-filter {
+			height: 18px;
+			padding: 0 5px;
+			border-radius: 4px;
+			border: 1px solid transparent;
+			font-family: var(--mono);
+			font-size: 9px;
+			letter-spacing: .03em;
+			color: var(--t3);
+			transition: background .15s, color .15s, border-color .15s
+		}
+
+		.pane-filter:hover {
+			background: var(--bg-3);
+			color: var(--t1)
+		}
+
+		.pane-filter.on {
+			color: var(--acc);
+			background: var(--acc-soft);
+			border-color: color-mix(in srgb, var(--acc) 30%, transparent)
+		}
+
+		.pane-tools {
+			height: 30px;
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 6px;
+			padding: 0 8px;
+			border-bottom: 1px solid var(--line);
+			background: var(--bg-1);
+			overflow-x: auto;
+			overflow-y: hidden;
+			scrollbar-width: none
+		}
+
+		.pane-tools::-webkit-scrollbar {
+			height: 0
+		}
+
+		.pane-tools[hidden] {
+			display: none
+		}
+
+		.pane-tools .seg {
+			padding: 1px
+		}
+
+		.pane-tools .seg button {
+			padding: 2px 7px;
+			font-size: 9.5px
+		}
+
+		.pane-tools .pane-filter {
+			height: 20px;
+			padding: 0 6px;
+			font-size: 9.5px
+		}
+
+		.pane-tool {
+			height: 20px;
+			flex: none;
+			display: flex;
+			align-items: center;
+			gap: 4px;
+			padding: 0 6px;
+			border-radius: 4px;
+			border: 1px solid transparent;
+			color: var(--t3);
+			font-size: 9.5px;
+			white-space: nowrap;
+			transition: background .15s, color .15s, border-color .15s
+		}
+
+		.pane-tool svg {
+			width: 11px;
+			height: 11px
+		}
+
+		.pane-tool:hover {
+			background: var(--bg-3);
+			color: var(--t1)
+		}
+
+		.pane-tool.on {
+			color: var(--acc);
+			background: var(--acc-soft);
+			border-color: color-mix(in srgb, var(--acc) 30%, transparent)
+		}
+
+		.pane-tools .bar-right {
+			margin-left: auto;
+			gap: 0
+		}
+
+		.pane-tools .icon-btn {
+			width: 22px;
+			height: 22px;
+			border-radius: 4px
+		}
+
+		.pane-tools .icon-btn svg {
+			width: 12px;
+			height: 12px
+		}
+
+		body.split-mode .console-bar {
+			display: none
+		}
+
 		.pane-close {
 			width: 20px;
 			height: 20px;
@@ -1281,173 +1401,6 @@
 		}
 
 		.pane-close[hidden] {
-			display: none
-		}
-
-		.pane-tabs {
-			height: 34px;
-			flex: none;
-			display: flex;
-			align-items: center;
-			gap: 6px;
-			padding: 0 7px;
-			border-bottom: 1px solid var(--line);
-			background: var(--bg-1);
-			overflow: hidden
-		}
-
-		.pane-tab-list {
-			flex: 1;
-			min-width: 0;
-			display: flex;
-			align-items: center;
-			gap: 3px;
-			overflow-x: auto;
-			overflow-y: hidden;
-			scrollbar-width: none
-		}
-
-		.pane-tab-list::-webkit-scrollbar {
-			height: 0
-		}
-
-		.pane-tab {
-			--h: 215;
-			height: 27px;
-			flex: none;
-			max-width: 200px;
-			display: flex;
-			align-items: center;
-			gap: 6px;
-			padding: 0 4px 0 9px;
-			border-radius: 6px;
-			border: 1px solid transparent;
-			color: var(--t3);
-			font-size: 11.5px;
-			font-weight: 500;
-			transition: background .15s, border-color .15s, color .15s
-		}
-
-		.pane-tab:hover {
-			background: var(--bg-2);
-			color: var(--t1)
-		}
-
-		.pane-tab.active {
-			background: var(--bg-2);
-			border-color: var(--line-2);
-			color: var(--t1)
-		}
-
-		.pane-tab .dot {
-			width: 6px;
-			height: 6px;
-			flex: none;
-			border-radius: 50%;
-			background: var(--t3);
-			transition: background .15s
-		}
-
-		.pane-tab .dot.ok {
-			background: var(--ok);
-			box-shadow: 0 0 0 2px rgba(33, 181, 104, .13)
-		}
-
-		.pane-tab-name {
-			min-width: 0;
-			overflow: hidden;
-			text-overflow: ellipsis;
-			white-space: nowrap
-		}
-
-		.pane-tab .tab-split,
-		.pane-tab-x {
-			width: 17px;
-			height: 17px;
-			flex: none;
-			display: none;
-			align-items: center;
-			justify-content: center;
-			border-radius: 4px;
-			color: var(--t3)
-		}
-
-		.pane-tab:hover .tab-split,
-		.pane-tab.active .tab-split,
-		.pane-tab:hover .pane-tab-x,
-		.pane-tab.active .pane-tab-x {
-			display: flex
-		}
-
-		.pane-tab .tab-split:hover {
-			color: var(--acc);
-			background: var(--acc-soft)
-		}
-
-		.pane-tab-x:hover {
-			color: var(--err);
-			background: rgba(242, 94, 97, .12)
-		}
-
-		.pane-tab .tab-split svg,
-		.pane-tab-x svg {
-			width: 11px;
-			height: 11px
-		}
-
-		.pane-add {
-			width: 22px;
-			height: 22px;
-			flex: none;
-			display: grid;
-			place-items: center;
-			border-radius: 5px;
-			color: var(--t3);
-			transition: background .15s, color .15s
-		}
-
-		.pane-add:hover {
-			background: var(--acc-soft);
-			color: var(--acc)
-		}
-
-		.pane-add svg {
-			width: 13px;
-			height: 13px
-		}
-
-		.pane-meta {
-			margin-left: auto;
-			flex: none;
-			display: flex;
-			align-items: center;
-			gap: 7px;
-			color: var(--t3);
-			font-family: var(--mono);
-			font-size: 10px;
-			white-space: nowrap
-		}
-
-		.pane-meta .pane-port {
-			margin-left: 0
-		}
-
-		.pane-body {
-			flex: 1;
-			min-height: 0;
-			display: flex;
-			flex-direction: column;
-			overflow: hidden
-		}
-
-		.session-view {
-			flex: 1;
-			min-height: 0;
-			display: flex;
-			flex-direction: column
-		}
-
-		.session-view[hidden] {
 			display: none
 		}
 
@@ -2757,7 +2710,11 @@ body.no-session .settings-away{display:block}
 						<use href="#i-logo" />
 					</svg></span>
 			</button>
-			<div class="tabs-spacer"></div>
+			<div class="tabs-top" id="tabs">
+				<button class="tab-add" id="tabAdd" title="新建会话"><svg class="i">
+						<use href="#i-plus" />
+					</svg></button>
+			</div>
 			<div class="tb-actions">
 				<button class="icon-btn on" id="inspBtn" title="隐藏右侧边栏"><svg class="i">
 						<use href="#i-panel" />
@@ -3047,84 +3004,7 @@ body.no-session .settings-away{display:block}
 						</div>
 					</div>
 
-					<div class="split-workspace" id="splitWorkspace">
-						<div class="session-pane focused" id="sessionPane" data-session="">
-							<div class="pane-head">
-								<span class="pane-dot"></span>
-								<span class="pane-name">会话日志</span>
-								<span class="pane-port"></span>
-								<button class="pane-close" title="关闭分栏" aria-label="关闭分栏"><svg class="i"><use href="#i-x" /></svg></button>
-							</div>
-					<div class="log" id="log">
-						<div class="ln" data-dir="sys"><span class="ts">22:04:11.032</span><span
-								class="dir sys">SYS</span><span class="msg">已连接 COM3 · 115200 8N1 · DTR=ON
-								RTS=OFF</span></div>
-						<div class="ln" data-dir="tx"><span class="ts">22:04:11.188</span><span
-								class="dir tx">TX</span><span class="msg">AT+VER?\r\n</span></div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:11.204</span><span
-								class="dir rx">RX</span><span class="msg">+VER: F200-CTRL v2.4.1 build 20261103</span>
-						</div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:11.205</span><span
-								class="dir rx">RX</span><span class="msg">OK</span></div>
-						<div class="ln" data-dir="tx"><span class="ts">22:04:12.410</span><span
-								class="dir tx">TX</span><span class="msg">AT+FLCK?\r\n</span></div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:12.428</span><span
-								class="dir rx">RX</span><span class="msg">+FLCK: 0, 120Hz, duty=48.2%, ppm=+12</span>
-						</div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:12.430</span><span
-								class="dir rx">RX</span><span class="msg">OK</span></div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:14.001</span><span
-								class="dir rx">RX</span><span class="msg">[FRAME] AA 55 03 10 2C 01 7F 3C B2</span>
-						</div>
-						<div class="ln" data-dir="sys"><span class="ts">22:04:14.002</span><span
-								class="dir sys">SYS</span><span class="msg">F200 帧解析通过 · CRC OK · seq=16 · len=9</span>
-						</div>
-						<div class="ln" data-dir="tx"><span class="ts">22:04:15.776</span><span
-								class="dir tx">TX</span><span class="msg">AT+VCAL=SET,0x1A4\r\n</span></div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:15.792</span><span
-								class="dir rx">RX</span><span class="msg">+VCAL: ACK, vcom=4.20V, offset=-3mV</span>
-						</div>
-						<div class="ln" data-dir="warn"><span class="ts">22:04:18.220</span><span
-								class="dir warn">WARN</span><span class="msg">UART6 RX idle &gt; 500ms · buffer=0 ·
-								检查线序</span></div>
-						<div class="ln" data-dir="tx"><span class="ts">22:04:19.004</span><span
-								class="dir tx">TX</span><span class="msg">AT+DUMP=0x20000000,64\r\n</span></div>
-						<div class="ln" data-dir="rx"><span class="ts">22:04:19.031</span><span
-								class="dir rx">RX</span><span class="msg">0000: 00 10 00 20 45 02 00 00 09 03 00 00 00
-								00 00 00</span></div>
-						<div class="cursor-line"><span class="caret"></span><span id="cursorHint">等待数据…</span></div>
-					</div>
-
-					<div class="hexpane" id="hexPane">
-						<div class="hex-head"><span>OFFSET</span><span>HEX</span><span>ASCII</span></div>
-						<div class="hexrow"><span class="off">0000</span><span class="bytes">AA 55 03 10 <span
-									class="hl">2C</span>
-								01 7F 3C B2 41 54 2B 56 45 52 3F</span><span class="ascii">.....,....AT+VER?</span>
-						</div>
-						<div class="hexrow"><span class="off">0010</span><span class="bytes">0D 0A 2B 56 45 52 3A 20 46
-								32 30 30 2D
-								43 54 52</span><span class="ascii">..+VER: F200-CTR</span></div>
-						<div class="hexrow"><span class="off">0020</span><span class="bytes">4C 20 76 32 2E 34 2E 31 20
-								62 75 69 6C
-								64 20 32</span><span class="ascii">L v2.4.1 build 2</span></div>
-						<div class="hexrow"><span class="off">0030</span><span class="bytes">30 32 36 31 31 30 33 0D 0A
-								4F 4B 0D 0A
-								00 10 00</span><span class="ascii">0261103..OK.....</span></div>
-						<div class="hexrow"><span class="off">0040</span><span class="bytes">20 45 02 00 00 09 03 00 00
-								00 00 00 00
-								00 00 00</span><span class="ascii">.E..............</span></div>
-						<div class="hexrow"><span class="off">0050</span><span class="bytes">AA 55 03 11 <span
-									class="hl">2D</span>
-								01 80 3D B4 0D 0A 2B 46 4C 43</span><span class="ascii">.....-..=...+FLC</span></div>
-						<div class="hexrow"><span class="off">0060</span><span class="bytes">4B 3A 20 30 2C 20 31 32 30
-								48 7A 2C 20
-								64 75 74</span><span class="ascii">K: 0, 120Hz, dut</span></div>
-						<div class="hexrow"><span class="off">0070</span><span class="bytes">79 3D 34 38 2E 32 25 2C 20
-								70 70 6D 3D
-								2B 31 32</span><span class="ascii">y=48.2%, ppm=+12</span></div>
-					</div>
-						</div>
-					</div>
+					<div class="split-workspace" id="splitWorkspace"></div>
 				</section>
 
 				<div class="sendbar">

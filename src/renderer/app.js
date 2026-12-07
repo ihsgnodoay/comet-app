@@ -42,12 +42,13 @@
   let hexView = false;
   let tabSeq = 1;
   let hueSeq = 0;
-  let groupSeq = 1;
-  const sessionMeta = new Map();   // sessionId -> { name, hue, deviceId, port }
-  const paneViews = new Map();     // sessionId -> { root, log, hex }
-  const groupViews = new Map();    // groupId -> DOM 节点
-  let layout = makeGroup();
-  let focusedGroupId = layout.id;
+  let paneSeq = 1;
+  let sessionOrder = [];             // 顶部会话标签顺序
+  let previousSessionId = null;
+  const sessionMeta = new Map();    // sessionId -> { name, hue, deviceId, port }
+  const paneViews = new Map();      // paneId -> { root, log, hex, ... }
+  let layout = makePane(null);
+  let focusedPaneId = layout.id;
 
   function persist(patch) {
     comet.setSettings(patch).then(s => { settings = s; }).catch(noop);
@@ -67,14 +68,14 @@
   const lineQueues = new Map();
   let paintQueued = false;
 
-  function lineHidden(dir) {
+  function lineHidden(dir, set = filters) {
     const key = (dir === 'warn' || dir === 'err') ? 'sys' : dir;
-    return !filters[key];
+    return !set[key];
   }
 
-  function buildLine(dir, text, ts) {
+  function buildLine(dir, text, ts, set = filters) {
     const line = document.createElement('div');
-    line.className = lineHidden(dir) ? 'ln hide' : 'ln';
+    line.className = lineHidden(dir, set) ? 'ln hide' : 'ln';
     line.dataset.dir = dir;
     const tsEl = document.createElement('span');
     tsEl.className = 'ts';
@@ -94,7 +95,7 @@
     const frag = document.createDocumentFragment();
     for (let i = 0; i < items.length; i++) {
       const item = items[i];
-      frag.appendChild(buildLine(item.dir, item.text, item.ts));
+      frag.appendChild(buildLine(item.dir, item.text, item.ts, pane.filters));
     }
     const cursor = pane.log.querySelector('.cursor-line');
     if (cursor) pane.log.insertBefore(frag, cursor);
@@ -102,14 +103,14 @@
     const nodes = pane.log.querySelectorAll('.ln');
     const extra = nodes.length - MAX_DOM_LINES;
     for (let i = 0; i < extra; i++) nodes[i].remove();
-    if (autoScroll) pane.log.scrollTop = pane.log.scrollHeight;
+    if (pane.autoScroll) pane.log.scrollTop = pane.log.scrollHeight;
   }
 
-  function enqueueLine(targetSessionId, dir, text, ts, id) {
-    let q = lineQueues.get(targetSessionId);
+  function enqueueLine(paneId, dir, text, ts, id) {
+    let q = lineQueues.get(paneId);
     if (!q) {
       q = [];
-      lineQueues.set(targetSessionId, q);
+      lineQueues.set(paneId, q);
     }
     q.push({ dir, text, ts, id });
     if (paintQueued) return;
@@ -120,9 +121,9 @@
   function flushLog() {
     paintQueued = false;
     let more = false;
-    lineQueues.forEach((q, targetSessionId) => {
+    lineQueues.forEach((q, paneId) => {
       if (!q.length) return;
-      const pane = paneViews.get(targetSessionId);
+      const pane = paneViews.get(paneId);
       if (!pane) {
         q.length = 0;
         return;
@@ -138,17 +139,30 @@
     }
   }
 
+  function panesShowing(targetSessionId) {
+    if (!targetSessionId) return [];
+    return paneList()
+      .filter(pane => pane.sessionId === targetSessionId)
+      .map(pane => paneViews.get(pane.id))
+      .filter(Boolean);
+  }
+
   function addLine(targetSessionId, dir, text, ts, id) {
-    if (!paneViews.has(targetSessionId)) return;
-    enqueueLine(targetSessionId, dir, text, ts, id);
+    for (const pane of paneList()) {
+      if (pane.sessionId === targetSessionId && paneViews.has(pane.id)) {
+        enqueueLine(pane.id, dir, text, ts, id);
+      }
+    }
   }
 
   function applyFilters() {
-    $$('.session-pane .log .ln').forEach(l => {
-      const d = l.dataset.dir;
-      const key = (d === 'warn' || d === 'err') ? 'sys' : d;
-      l.classList.toggle('hide', !filters[key]);
-    });
+    for (const view of paneViews.values()) {
+      view.log.querySelectorAll('.ln').forEach(line => {
+        const dir = line.dataset.dir;
+        const key = (dir === 'warn' || dir === 'err') ? 'sys' : dir;
+        line.classList.toggle('hide', !view.filters[key]);
+      });
+    }
   }
 
   function syncTimestamps() {
@@ -157,14 +171,20 @@
   }
 
   function renderSessionLog(lines, targetSessionId) {
-    const pane = paneViews.get(targetSessionId);
-    if (!pane) return;
+    const views = panesShowing(targetSessionId);
+    if (!views.length) return;
     const view = lines.length > MAX_DOM_LINES ? lines.slice(lines.length - MAX_DOM_LINES) : lines;
     const seen = new Set(view.map(line => line.id));
-    const pending = lineQueues.get(targetSessionId);
-    if (pending) lineQueues.set(targetSessionId, pending.filter(item => !seen.has(item.id)));
-    pane.log.querySelectorAll('.ln').forEach(line => line.remove());
-    paintFragment(pane, view);
+    for (const pane of paneList()) {
+      const pending = lineQueues.get(pane.id);
+      if (pending && pane.sessionId === targetSessionId) {
+        lineQueues.set(pane.id, pending.filter(item => !seen.has(item.id)));
+      }
+    }
+    views.forEach(pane => {
+      pane.log.querySelectorAll('.ln').forEach(line => line.remove());
+      paintFragment(pane, view);
+    });
   }
 
   /* ---------------- 统计 / 面板数据 ---------------- */
@@ -233,10 +253,13 @@
   }
 
   function paintHex(targetSessionId) {
-    const pane = paneViews.get(targetSessionId)?.hex;
-    if (!pane) return;
     const rows = hexCache.get(targetSessionId) || [];
-    const head = pane.querySelector('.hex-head');
+    panesShowing(targetSessionId).forEach(pane => paintHexView(pane, rows));
+  }
+
+  function paintHexView(pane, rows) {
+    if (!pane?.hex) return;
+    const head = pane.hex.querySelector('.hex-head');
     const frag = document.createDocumentFragment();
     if (head) frag.appendChild(head.cloneNode(true));
     for (let i = 0; i < rows.length; i++) {
@@ -255,157 +278,143 @@
       div.append(off, bytes, ascii);
       frag.appendChild(div);
     }
-    pane.replaceChildren(frag);
+    pane.hex.replaceChildren(frag);
   }
 
-  function makeGroup(tabs = [], active = null) {
-    return { type: 'group', id: 'g' + groupSeq++, tabs: [...tabs], active: active ?? tabs[0] ?? null };
+  function makePane(sessionId = null) {
+    return { type: 'pane', id: 'p' + paneSeq++, sessionId };
   }
 
-  function groupLeaves(node = layout, out = []) {
+  function paneList(node = layout, out = []) {
     if (!node) return out;
-    if (node.type === 'group') out.push(node);
-    else node.children.forEach(child => groupLeaves(child, out));
+    if (node.type === 'pane') out.push(node);
+    else node.children.forEach(child => paneList(child, out));
     return out;
   }
 
-  function findGroupById(id, node = layout) {
+  function paneById(id, node = layout) {
     if (!node) return null;
-    if (node.type === 'group') return node.id === id ? node : null;
+    if (node.type === 'pane') return node.id === id ? node : null;
     for (const child of node.children) {
-      const found = findGroupById(id, child);
+      const found = paneById(id, child);
       if (found) return found;
     }
     return null;
   }
 
-  function findGroupBySession(id) {
-    return groupLeaves().find(group => group.tabs.includes(id)) || null;
+  function paneOfSession(targetSessionId) {
+    return paneList().find(pane => pane.sessionId === targetSessionId) || null;
   }
 
-  function focusedGroup() {
-    return findGroupById(focusedGroupId) || groupLeaves()[0] || null;
+  function focusedPane() {
+    return paneById(focusedPaneId) || paneList()[0] || null;
   }
 
-  function mapGroup(node, id, replace) {
+  function mapPane(node, id, replace) {
     if (!node) return node;
-    if (node.type === 'group') return node.id === id ? replace(node) : node;
-    return { ...node, children: node.children.map(child => mapGroup(child, id, replace)) };
+    if (node.type === 'pane') return node.id === id ? replace(node) : node;
+    return { ...node, children: node.children.map(child => mapPane(child, id, replace)) };
   }
 
-  function removeGroupFromTree(node, id) {
+  function removePaneNode(node, id) {
     if (!node) return null;
-    if (node.type === 'group') return node.id === id ? null : node;
-    const children = node.children.map(child => removeGroupFromTree(child, id)).filter(Boolean);
+    if (node.type === 'pane') return node.id === id ? null : node;
+    const children = node.children.map(child => removePaneNode(child, id)).filter(Boolean);
     if (!children.length) return null;
     if (children.length === 1) return children[0];
     return { ...node, children };
   }
 
-  function updateFocusStyles() {
-    $$('#splitWorkspace .session-pane').forEach(el => el.classList.toggle('focused', el.dataset.group === focusedGroupId));
-    $$('#splitWorkspace .pane-tab').forEach(tab => {
-      const group = findGroupById(tab.dataset.group);
-      tab.classList.toggle('active', !!group && group.active === tab.dataset.session);
-    });
-  }
-
-  function ensureGroupDom(group) {
-    let dom = groupViews.get(group.id);
-    if (dom) return dom;
-    const root = document.createElement('div');
-    root.className = 'session-pane';
-    root.dataset.group = group.id;
-    const bar = document.createElement('div');
-    bar.className = 'pane-tabs';
-    const list = document.createElement('div');
-    list.className = 'pane-tab-list';
-    const meta = document.createElement('div');
-    meta.className = 'pane-meta';
-    meta.innerHTML = '<span class="pane-dot"></span><span class="pane-port"></span><button class="pane-close" title="关闭分栏（会话保留）" aria-label="关闭分栏">' + icon('i-x') + '</button>';
-    bar.append(list, meta);
-    const body = document.createElement('div');
-    body.className = 'pane-body';
-    root.append(bar, body);
-    dom = {
-      root,
-      list,
-      body,
-      dot: meta.querySelector('.pane-dot'),
-      port: meta.querySelector('.pane-port'),
-      close: meta.querySelector('.pane-close')
-    };
-    groupViews.set(group.id, dom);
-    return dom;
-  }
-
-  function ensureSessionView(id) {
-    let view = paneViews.get(id);
+  function ensurePaneView(pane) {
+    let view = paneViews.get(pane.id);
     if (view) return view;
     const root = document.createElement('div');
-    root.className = 'session-view';
-    root.dataset.session = id;
+    root.className = 'session-pane';
+    root.dataset.pane = pane.id;
+    const head = document.createElement('div');
+    head.className = 'pane-head';
+    head.innerHTML = '<span class="pane-dot"></span><span class="pane-name"></span><span class="pane-port"></span>' +
+      '<button class="pane-close" title="关闭分栏（会话保留）" aria-label="关闭分栏">' + icon('i-x') + '</button>';
+    const tools = document.createElement('div');
+    tools.className = 'pane-tools';
+    tools.hidden = true;
+    tools.innerHTML =
+      '<div class="seg mini" data-role="view"><button data-view="text" class="on">文本</button><button data-view="hex">HEX</button></div>' +
+      '<span class="pane-filters"><button class="pane-filter" data-filter="rx" title="显示 / 隐藏 RX">RX</button>' +
+      '<button class="pane-filter" data-filter="tx" title="显示 / 隐藏 TX">TX</button>' +
+      '<button class="pane-filter" data-filter="sys" title="显示 / 隐藏 SYS">SYS</button></span>' +
+      '<button class="pane-tool" data-act="ts" title="显示 / 隐藏时间戳">' + icon('i-clock') + '<span>时间戳</span></button>' +
+      '<button class="pane-tool" data-act="scroll" title="自动滚动">' + icon('i-download') + '<span>自动滚动</span></button>' +
+      '<span class="bar-right">' +
+      '<button class="icon-btn" data-act="sim" title="发送 F200 测试帧">' + icon('i-play') + '</button>' +
+      '<button class="icon-btn" data-act="copy" title="复制日志">' + icon('i-copy') + '</button>' +
+      '<button class="icon-btn" data-act="export" title="导出日志">' + icon('i-download') + '</button>' +
+      '<button class="icon-btn" data-act="clear" title="清空">' + icon('i-trash') + '</button>' +
+      '<button class="icon-btn" data-act="settings" title="连接设置">' + icon('i-settings') + '</button>' +
+      '</span>';
     const log = document.createElement('div');
     log.className = 'log';
     log.innerHTML = '<div class="cursor-line"><span class="caret"></span><span class="cursor-hint">等待数据…</span></div>';
     const hex = document.createElement('div');
     hex.className = 'hexpane';
     hex.innerHTML = '<div class="hex-head"><span>OFFSET</span><span>HEX</span><span>ASCII</span></div>';
-    root.append(log, hex);
-    view = { root, log, hex };
-    paneViews.set(id, view);
+    root.append(head, tools, log, hex);
+    const base = paneViews.get(focusedPaneId);
+    view = {
+      root,
+      log,
+      hex,
+      head,
+      tools,
+      sessionId: pane.sessionId,
+      filters: { ...(base?.filters || filters) },
+      hexOn: base?.hexOn ?? hexView,
+      showTs: base?.showTs ?? showTs,
+      autoScroll: base?.autoScroll ?? autoScroll,
+      filterBtns: Array.from(tools.querySelectorAll('.pane-filter')),
+      viewBtns: Array.from(tools.querySelectorAll('[data-role="view"] button')),
+      tsBtn: tools.querySelector('[data-act="ts"]'),
+      scrollBtn: tools.querySelector('[data-act="scroll"]'),
+      dot: head.querySelector('.pane-dot'),
+      name: head.querySelector('.pane-name'),
+      port: head.querySelector('.pane-port'),
+      close: head.querySelector('.pane-close')
+    };
+    paneViews.set(pane.id, view);
     return view;
   }
 
-  function renderTab(group, id) {
-    const meta = sessionMeta.get(id) || { name: '会话', hue: 215 };
-    const tab = document.createElement('button');
-    tab.className = 'pane-tab';
-    tab.dataset.session = id;
-    tab.dataset.group = group.id;
-    tab.style.setProperty('--h', meta.hue ?? 215);
-    tab.title = (meta.name || '会话') + ' · 右键选择分栏方向';
-    if (group.active === id) tab.classList.add('active');
-    tab.innerHTML = '<span class="dot"></span><span class="pane-tab-name"></span><span class="tab-split" title="向右分栏显示">' + icon('i-split') + '</span><span class="pane-tab-x" title="关闭会话">' + icon('i-x') + '</span>';
-    tab.querySelector('.pane-tab-name').textContent = meta.name || '会话';
-    tab.querySelector('.dot').classList.toggle('ok', isSessionConnected(id));
-    return tab;
-  }
-
-  function renderGroup(group) {
-    const dom = ensureGroupDom(group);
-    dom.root.dataset.group = group.id;
-    dom.list.replaceChildren();
-    group.tabs.forEach(id => dom.list.appendChild(renderTab(group, id)));
-    const add = document.createElement('button');
-    add.className = 'pane-add';
-    add.dataset.group = group.id;
-    add.title = '在此分组新建会话';
-    add.innerHTML = icon('i-plus');
-    dom.list.appendChild(add);
-
-    group.tabs.forEach(id => {
-      const view = ensureSessionView(id);
-      if (view.root.parentElement !== dom.body) dom.body.appendChild(view.root);
-      view.root.hidden = id !== group.active;
-      view.log.classList.toggle('off', hexView);
-      view.hex.classList.toggle('on', hexView);
-      view.log.classList.toggle('timestamps-hidden', !showTs);
-    });
-
-    const status = connections.get(group.active);
-    dom.dot.classList.toggle('ok', !!status?.connected);
-    dom.port.textContent = status?.config?.path || sessionMeta.get(group.active)?.port || '';
-    dom.close.hidden = groupLeaves().length <= 1;
-    dom.root.classList.toggle('focused', group.id === focusedGroupId);
-    return dom.root;
+  function updatePaneHead(pane) {
+    const view = paneViews.get(pane.id);
+    if (!view) return;
+    const meta = pane.sessionId ? sessionMeta.get(pane.sessionId) : null;
+    const status = pane.sessionId ? connections.get(pane.sessionId) : null;
+    view.sessionId = pane.sessionId;
+    view.dot.classList.toggle('ok', !!status?.connected);
+    view.name.textContent = meta?.name || (pane.sessionId ? '会话' : '无会话');
+    view.port.textContent = status?.config?.path || meta?.port || '';
+    view.close.hidden = paneList().length <= 1;
+    const single = paneList().length <= 1;
+    view.head.hidden = single;
+    view.tools.hidden = single;
+    view.filterBtns.forEach(btn => btn.classList.toggle('on', !!view.filters[btn.dataset.filter]));
+    view.viewBtns.forEach(btn => btn.classList.toggle('on', (btn.dataset.view === 'hex') === view.hexOn));
+    view.tsBtn.classList.toggle('on', view.showTs);
+    view.scrollBtn.classList.toggle('on', view.autoScroll);
+    view.root.classList.toggle('focused', pane.id === focusedPaneId);
+    view.log.classList.toggle('off', view.hexOn);
+    view.hex.classList.toggle('on', view.hexOn);
+    view.log.classList.toggle('timestamps-hidden', !view.showTs);
   }
 
   function renderLayout() {
-    if (!layout) layout = makeGroup();
-    if (!findGroupById(focusedGroupId)) focusedGroupId = groupLeaves()[0]?.id || null;
+    if (!layout) layout = makePane(null);
+    if (!paneById(focusedPaneId)) focusedPaneId = paneList()[0]?.id || null;
     const workspace = $('#splitWorkspace');
     workspace.replaceChildren();
+    const multi = paneList().length > 1;
+    workspace.classList.toggle('split-multi', multi);
+    document.body.classList.toggle('split-mode', multi);
     const append = (node, host) => {
       if (node.type === 'split') {
         const el = document.createElement('div');
@@ -413,128 +422,157 @@
         node.children.forEach(child => append(child, el));
         host.appendChild(el);
       } else {
-        host.appendChild(renderGroup(node));
+        host.appendChild(ensurePaneView(node).root);
+        updatePaneHead(node);
       }
     };
     append(layout, workspace);
-    const alive = new Set(groupLeaves().map(group => group.id));
-    for (const [id, dom] of groupViews) {
-      if (!alive.has(id)) {
-        dom.root.remove();
-        groupViews.delete(id);
+    if (!multi) {
+      const focus = focusedPane();
+      const view = focus ? paneViews.get(focus.id) : null;
+      if (view) {
+        filters = { ...filters, ...view.filters };
+        hexView = view.hexOn;
+        showTs = view.showTs;
+        autoScroll = view.autoScroll;
+        $$('.chip[data-filter]').forEach(chip => chip.classList.toggle('on', !!filters[chip.dataset.filter]));
+        $$('#viewSeg button').forEach(btn => btn.classList.toggle('on', (btn.dataset.view === 'hex') === hexView));
+        $('#tsChip').classList.toggle('on', showTs);
+        $('#scrollChip').classList.toggle('on', autoScroll);
       }
     }
-    updateFocusStyles();
+    const alive = new Set(paneList().map(pane => pane.id));
+    for (const [id, view] of paneViews) {
+      if (!alive.has(id)) {
+        view.root.remove();
+        paneViews.delete(id);
+        lineQueues.delete(id);
+      }
+    }
+    renderTabs();
     syncEmpty();
   }
 
-  function refreshGroupDom(group) {
-    const dom = groupViews.get(group.id);
-    if (!dom) return;
-    dom.list.querySelectorAll('.pane-tab').forEach(tab => tab.classList.toggle('active', tab.dataset.session === group.active));
-    group.tabs.forEach(id => {
-      const view = paneViews.get(id);
-      if (view && view.root.parentElement === dom.body) view.root.hidden = id !== group.active;
-    });
-    const status = connections.get(group.active);
-    dom.dot.classList.toggle('ok', !!status?.connected);
-    dom.port.textContent = status?.config?.path || sessionMeta.get(group.active)?.port || '';
-    dom.close.hidden = groupLeaves().length <= 1;
-    dom.root.classList.toggle('focused', group.id === focusedGroupId);
+  function refreshPaneMeta() {
+    paneList().forEach(updatePaneHead);
   }
 
-  function refreshGroupMeta() {
-    groupLeaves().forEach(refreshGroupDom);
+  function fillEmptyPanes() {
+    for (const pane of paneList()) {
+      if (pane.sessionId) continue;
+      const candidate = sessionOrder.find(id => !paneOfSession(id));
+      if (!candidate) break;
+      pane.sessionId = candidate;
+      lineQueues.delete(pane.id);
+    }
+  }
+
+  /** 顶部原始会话标签栏：样式和交互与改造前一致 */
+  function renderTabs() {
+    const host = $('#tabs');
+    if (!host) return;
+    host.querySelectorAll('.tab').forEach(tab => tab.remove());
+    for (const id of sessionOrder) {
+      const meta = sessionMeta.get(id) || {};
+      const tab = document.createElement('button');
+      tab.className = 'tab' + (id === sessionId ? ' active' : '');
+      tab.dataset.session = id;
+      tab.dataset.full = meta.name || '会话';
+      if (meta.deviceId) tab.dataset.deviceId = meta.deviceId;
+      if (meta.port) tab.dataset.port = meta.port;
+      tab.style.setProperty('--h', meta.hue ?? 215);
+      tab.title = '单击切换 · 右键分栏显示';
+      tab.innerHTML = '<span class="tab-ico">' + icon('i-terminal') + '<span class="dot"></span></span><span class="tab-name"></span><span class="x">' + icon('i-x') + '</span>';
+      tab.querySelector('.tab-name').textContent = meta.name || '会话';
+      tab.querySelector('.dot').classList.toggle('ok', isSessionConnected(id));
+      host.insertBefore(tab, $('#tabAdd'));
+    }
   }
 
   function updateSessionTab(id) {
     const tab = tabFor(id);
     if (!tab) return;
     const meta = sessionMeta.get(id);
-    if (meta) tab.querySelector('.pane-tab-name').textContent = meta.name;
+    if (meta) {
+      tab.querySelector('.tab-name').textContent = meta.name;
+      tab.dataset.full = meta.name;
+    }
+    tab.classList.toggle('active', id === sessionId);
     tab.querySelector('.dot').classList.toggle('ok', isSessionConnected(id));
   }
 
   function splitSession(target, direction) {
     const id = typeof target === 'string' ? target : target?.dataset.session;
     if (!id) return;
-    const group = findGroupBySession(id);
-    if (!group) return;
-    if (group.tabs.length <= 1) {
-      toast('同一分组只有一个会话 · 先新建一个会话再分栏');
+    const focused = focusedPane();
+    const source = paneOfSession(id) || focused;
+    if (!source) {
+      layout = makePane(id);
+      focusedPaneId = layout.id;
+      renderLayout();
+      void activateSession(id);
       return;
     }
-    const index = group.tabs.indexOf(id);
-    const remaining = group.tabs.filter(tabId => tabId !== id);
-    const source = {
-      ...group,
-      tabs: remaining,
-      active: group.active === id ? remaining[Math.min(index, remaining.length - 1)] : group.active
-    };
-    const created = makeGroup([id], id);
+    const created = makePane(id);
+    if (!source.sessionId) {
+      source.sessionId = id;
+      focusedPaneId = source.id;
+      renderLayout();
+      updateSessionTab(id);
+      void activateSession(id);
+      return;
+    }
+    let fallback = null;
+    if (source.sessionId === id) {
+      fallback = (previousSessionId && previousSessionId !== id && !paneOfSession(previousSessionId))
+        ? previousSessionId
+        : sessionOrder.find(sid => sid !== id && !paneOfSession(sid)) || null;
+      if (fallback) source.sessionId = fallback;
+    }
     const horizontal = direction === 'left' || direction === 'right';
     const before = direction === 'left' || direction === 'up';
-    layout = mapGroup(layout, group.id, () => ({
+    layout = mapPane(layout, source.id, pane => ({
       type: 'split',
       direction: horizontal ? 'horizontal' : 'vertical',
-      children: before ? [created, source] : [source, created]
+      children: before ? [created, pane] : [pane, created]
     }));
-    focusedGroupId = created.id;
+    focusedPaneId = created.id;
     renderLayout();
+    updateSessionTab(id);
     void activateSession(id);
+    if (fallback) {
+      comet.getSessionLog(fallback)
+        .then(lines => renderSessionLog(lines, fallback))
+        .catch(noop);
+    }
     toast('已分栏显示「' + (sessionMeta.get(id)?.name || id) + '」');
   }
 
-  function closeGroup(groupId) {
-    const groups = groupLeaves();
-    if (groups.length <= 1) return;
-    const index = groups.findIndex(group => group.id === groupId);
-    if (index < 0) return;
-    const closing = groups[index];
-    const target = groups[index > 0 ? index - 1 : index + 1];
-    target.tabs.push(...closing.tabs);
-    if (!target.active) target.active = closing.active || target.tabs[0] || null;
-    layout = removeGroupFromTree(layout, closing.id) || makeGroup(target.tabs, target.active);
-    groupViews.get(closing.id)?.root.remove();
-    groupViews.delete(closing.id);
-    focusedGroupId = target.id;
+  function closePane(paneId) {
+    if (paneList().length <= 1) return;
+    const closing = paneById(paneId);
+    layout = removePaneNode(layout, paneId);
+    if (!layout) layout = makePane(closing?.sessionId ?? null);
+    if (focusedPaneId === paneId) focusedPaneId = paneList()[0]?.id || null;
     renderLayout();
-    if (target.active) void activateSession(target.active);
-    toast('已关闭分栏 · 会话合并到相邻分组');
-  }
-
-  function removeTabFromGroup(id) {
-    const group = findGroupBySession(id);
-    if (!group) return;
-    const index = group.tabs.indexOf(id);
-    group.tabs = group.tabs.filter(tabId => tabId !== id);
-    if (!group.tabs.length) {
-      const groups = groupLeaves();
-      const position = groups.indexOf(group);
-      layout = removeGroupFromTree(layout, group.id);
-      const rest = groupLeaves();
-      if (!rest.length) {
-        layout = makeGroup();
-        focusedGroupId = layout.id;
-        return;
-      }
-      const next = rest[Math.min(Math.max(position, 0), rest.length - 1)];
-      focusedGroupId = next.id;
-      if (!next.active) next.active = next.tabs[0] || null;
-    } else if (group.active === id) {
-      group.active = group.tabs[Math.min(Math.max(index, 0), group.tabs.length - 1)];
+    if (closing?.sessionId && closing.sessionId === sessionId) {
+      const next = paneList().find(pane => pane.sessionId)?.sessionId || null;
+      sessionId = next;
+      if (next) void activateSession(next);
+      else renderTabs();
     }
   }
 
-  function removeSessionView(id) {
-    const view = paneViews.get(id);
-    if (view) {
-      view.root.remove();
-      paneViews.delete(id);
-    }
+  function removeSessionEverywhere(id) {
+    const index = sessionOrder.indexOf(id);
+    if (index >= 0) sessionOrder.splice(index, 1);
+    sessionMeta.delete(id);
+    if (previousSessionId === id) previousSessionId = null;
     lineQueues.delete(id);
     hexCache.delete(id);
-    sessionMeta.delete(id);
+    for (const pane of paneList()) {
+      if (pane.sessionId === id) pane.sessionId = null;
+    }
   }
 
   function renderPorts() {
@@ -583,7 +621,7 @@
   }
 
   /* ---------------- 设备 / 快捷指令 ---------------- */
-  function tabs() { return $$('#splitWorkspace .pane-tab'); }
+  function tabs() { return $$('#tabs .tab'); }
   function tabFor(id) { return tabs().find(tab => tab.dataset.session === id) || null; }
 
   /** 设备栏高亮：以点选的会话为准，否则跟随当前活动会话绑定的设备 */
@@ -832,7 +870,7 @@
     connected = connections.size > 0;
     document.body.classList.toggle('port-connected', connected);
     syncConnectionIndicators();
-    refreshGroupMeta();
+    refreshPaneMeta();
     syncConnectionControls();
     const activeStatus = connections.get(sessionId);
     const statusToShow = activeStatus || connections.values().next().value;
@@ -865,7 +903,7 @@
         isSessionConnected(tab.dataset.session));
       device.querySelector('.dev-dot').classList.toggle('ok', !!owner);
     });
-    refreshGroupMeta();
+    refreshPaneMeta();
   }
 
   function isSessionConnected(id) {
@@ -880,9 +918,9 @@
     const formConnected = ownsConnection();
     $('#stateBadge').classList.toggle('off', !formConnected);
     $('#stateText').textContent = sessionDraft ? 'SELECT PORT' : formConnected ? 'CONNECTED' : 'DISCONNECTED';
-    for (const [id, pane] of paneViews) {
+    for (const pane of paneViews.values()) {
       const hint = pane.log.querySelector('.cursor-hint, #cursorHint');
-      if (hint) hint.textContent = isSessionConnected(id) ? '等待数据…' : '此会话未连接 · 打开连接设置以连接串口';
+      if (hint) hint.textContent = isSessionConnected(pane.sessionId) ? '等待数据…' : '此会话未连接 · 打开连接设置以连接串口';
     }
     const btn = $('#connectBtn');
     btn.classList.toggle('connected', formConnected);
@@ -1092,7 +1130,7 @@
     $('.empty-title').textContent = device ? '串口会话配置' : '新建串口会话';
     $('#emptyErr').textContent = '';
     $('#emptyErr').classList.remove('on');
-    $$('.pane-tab').forEach(tab => tab.classList.remove('active'));
+    $$('#tabs .tab').forEach(tab => tab.classList.remove('active'));
     hideTabTip();
     $('#mRx').innerHTML = '0<small>B</small>';
     $('#mTx').innerHTML = '0<small>B</small>';
@@ -1134,7 +1172,7 @@
 
   function showTabTip(el) {
     const meta = sessionMeta.get(el.dataset.session) || {};
-    tabTip.textContent = meta.name || el.querySelector('.pane-tab-name')?.textContent || '';
+    tabTip.textContent = meta.name || el.querySelector('.tab-name')?.textContent || '';
     if (meta.port) { const s = document.createElement('span'); s.className = 'tip-port'; s.textContent = meta.port; tabTip.appendChild(s); }
     const r = el.getBoundingClientRect();
     tabTip.style.left = (r.left + r.width / 2) + 'px';
@@ -1145,14 +1183,22 @@
 
   async function activateSession(id) {
     if (!id) return;
-    const group = findGroupBySession(id);
-    if (!group) return;
     sessionDraft = false;
-    group.active = id;
-    focusedGroupId = group.id;
+    if (sessionId && sessionId !== id) previousSessionId = sessionId;
     sessionId = id;
+    let pane = paneOfSession(id);
+    if (!pane) pane = focusedPane();
+    if (!pane) {
+      pane = makePane(id);
+      layout = pane;
+    } else {
+      if (pane.sessionId !== id) lineQueues.delete(pane.id);
+      pane.sessionId = id;
+    }
+    focusedPaneId = pane.id;
     hideTabTip();
-    for (const item of groupLeaves()) refreshGroupDom(item);
+    renderLayout();
+    refreshPaneMeta();
     syncConnectionIndicators();
     syncConnectionControls();
     const meta = sessionMeta.get(id);
@@ -1173,12 +1219,12 @@
     if (!id) return;
     const meta = sessionMeta.get(id);
     if (meta) meta.name = name;
-    const el = tabFor(id);
-    if (el) el.querySelector('.pane-tab-name').textContent = name;
+    updateSessionTab(id);
+    refreshPaneMeta();
   }
 
   /**
-   * 新建会话标签，加入当前分组。device 可选：传入已保存的会话时直接绑定它的名字 / 端口。
+   * 新建会话标签。device 可选：传入已保存的会话时直接绑定它的名字 / 端口。
    * 返回新建的标签元素。
    */
   async function addTab(name, device, silent) {
@@ -1192,15 +1238,8 @@
       deviceId: device?.id,
       port: device?.port
     });
-    let group = focusedGroup();
-    if (!group) {
-      group = makeGroup();
-      layout = group;
-    }
-    group.tabs.push(sid);
-    group.active = sid;
-    focusedGroupId = group.id;
-    renderLayout();
+    sessionOrder.push(sid);
+    renderTabs();
     await activateSession(sid);
     if (!silent) toast('已新建会话「' + label + '」· 在连接设置里选好参数再连接');
     return tabFor(sid);
@@ -1219,18 +1258,30 @@
       toast('关闭会话失败：' + err.message);
       return false;
     }
-    removeTabFromGroup(id);
-    removeSessionView(id);
+    removeSessionEverywhere(id);
+    fillEmptyPanes();
     renderLayout();
     const rest = tabs();
     if (!rest.length) {
+      sessionId = null;
       enterEmpty();
       if (!silent) toast('会话已全部关闭 · 主窗口显示连接设置');
       return true;
     }
-    const next = focusedGroup()?.active || rest[0].dataset.session;
+    const next = paneOfSession(sessionId)
+      ? sessionId
+      : paneList().find(pane => pane.sessionId)?.sessionId || rest[0].dataset.session;
     if (next && next !== sessionId) await activateSession(next);
-    else refreshGroupMeta();
+    else {
+      renderTabs();
+      refreshPaneMeta();
+      for (const pane of paneList()) {
+        if (!pane.sessionId) continue;
+        comet.getSessionLog(pane.sessionId)
+          .then(lines => renderSessionLog(lines, pane.sessionId))
+          .catch(noop);
+      }
+    }
     return true;
   }
 
@@ -1317,60 +1368,19 @@
       }
     }));
 
-    // 分栏标签：点击切换、右键分栏、× 关闭会话
-    const splitWorkspace = $('#splitWorkspace');
-    splitWorkspace.addEventListener('click', async e => {
+    // 顶部会话标签：保留原有交互，右键菜单额外提供分栏
+    $('#tabs').addEventListener('click', async e => {
       if (connectionBusy) return;
-      const add = e.target.closest('.pane-add');
-      if (add) {
-        e.stopPropagation();
-        const group = findGroupById(add.dataset.group);
-        if (group) focusedGroupId = group.id;
-        startNewSession();
+      const x = e.target.closest('.x');
+      if (x) {
+        await closeTab(x.closest('.tab'));
         return;
       }
-      const split = e.target.closest('.tab-split');
-      if (split) {
-        e.stopPropagation();
-        splitSession(split.closest('.pane-tab').dataset.session, 'right');
-        return;
-      }
-      const close = e.target.closest('.pane-tab-x');
-      if (close) {
-        e.stopPropagation();
-        await closeTab(close.closest('.pane-tab'));
-        return;
-      }
-      const groupClose = e.target.closest('.pane-close');
-      if (groupClose) {
-        e.stopPropagation();
-        closeGroup(groupClose.closest('.session-pane').dataset.group);
-        return;
-      }
-      const tab = e.target.closest('.pane-tab');
-      if (tab) {
-        e.stopPropagation();
-        if (tab.dataset.session !== sessionId) await activateSession(tab.dataset.session);
-        else {
-          focusedGroupId = tab.dataset.group;
-          updateFocusStyles();
-          refreshGroupMeta();
-        }
-        return;
-      }
-      const pane = e.target.closest('.session-pane');
-      if (!pane) return;
-      const group = findGroupById(pane.dataset.group);
-      if (!group) return;
-      if (group.active && group.active !== sessionId) await activateSession(group.active);
-      else {
-        focusedGroupId = group.id;
-        updateFocusStyles();
-        refreshGroupMeta();
-      }
+      const tab = e.target.closest('.tab');
+      if (tab && tab.dataset.session !== sessionId) await activateSession(tab.dataset.session);
     });
-    splitWorkspace.addEventListener('contextmenu', e => {
-      const tab = e.target.closest('.pane-tab');
+    $('#tabs').addEventListener('contextmenu', e => {
+      const tab = e.target.closest('.tab');
       if (!tab) return;
       e.preventDefault();
       const menu = $('#tabContextMenu');
@@ -1390,13 +1400,100 @@
     document.addEventListener('pointerdown', e => {
       if (!e.target.closest('#tabContextMenu')) $('#tabContextMenu').hidden = true;
     });
-    splitWorkspace.addEventListener('mouseover', e => {
-      const tab = e.target.closest('.pane-tab');
-      if (tab && !e.target.closest('.pane-tab-x') && !e.target.closest('.tab-split')) showTabTip(tab);
+    $('#tabs').addEventListener('mouseover', e => {
+      const tab = e.target.closest('.tab');
+      if (tab && !e.target.closest('.x')) showTabTip(tab);
     });
-    splitWorkspace.addEventListener('mouseout', e => {
-      const tab = e.target.closest('.pane-tab');
+    $('#tabs').addEventListener('mouseout', e => {
+      const tab = e.target.closest('.tab');
       if (tab && !tab.contains(e.relatedTarget)) hideTabTip();
+    });
+    $('#tabAdd').addEventListener('click', startNewSession);
+
+    // 分栏区域：点击聚焦分栏，标题栏 × 合并关闭分栏（不断开会话）
+    const splitWorkspace = $('#splitWorkspace');
+    splitWorkspace.addEventListener('click', async e => {
+      if (connectionBusy) return;
+      const paneEl = e.target.closest('.session-pane');
+      if (!paneEl) return;
+      const pane = paneById(paneEl.dataset.pane);
+      if (!pane) return;
+      if (e.target.closest('.pane-close')) {
+        e.stopPropagation();
+        closePane(pane.id);
+        return;
+      }
+      if (e.target.closest('.pane-tools')) {
+        e.stopPropagation();
+        focusedPaneId = pane.id;
+        refreshPaneMeta();
+        const view = paneViews.get(pane.id);
+        if (!view) return;
+        const viewBtn = e.target.closest('[data-role="view"] button');
+        if (viewBtn) {
+          view.hexOn = viewBtn.dataset.view === 'hex';
+          updatePaneHead(pane);
+          if (view.hexOn && view.sessionId) paintHex(view.sessionId);
+          return;
+        }
+        const filterBtn = e.target.closest('.pane-filter');
+        if (filterBtn) {
+          const key = filterBtn.dataset.filter;
+          view.filters[key] = !view.filters[key];
+          updatePaneHead(pane);
+          applyFilters();
+          return;
+        }
+        const act = e.target.closest('[data-act]')?.dataset.act;
+        if (act === 'ts') {
+          view.showTs = !view.showTs;
+          updatePaneHead(pane);
+          return;
+        }
+        if (act === 'scroll') {
+          view.autoScroll = !view.autoScroll;
+          updatePaneHead(pane);
+          return;
+        }
+        if (act === 'settings') {
+          openSettings();
+          return;
+        }
+        if (!view.sessionId) {
+          toast('此分栏没有会话');
+          return;
+        }
+        if (act === 'sim') {
+          if (!isSessionConnected(view.sessionId)) { toast('此会话未连接串口'); return; }
+          const r = await comet.send({ sessionId: view.sessionId, text: 'AA 55 03 10 2C 01 7F 3C FA', hex: true, crlf: false, echo: false });
+          toast(r.ok ? '已发送 F200 测试帧 · ' + r.bytes + ' B' : '发送失败：' + r.error);
+          return;
+        }
+        if (act === 'copy') {
+          const text = Array.from(view.log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n');
+          await comet.copyText(text);
+          toast('日志已复制');
+          return;
+        }
+        if (act === 'export') {
+          const text = Array.from(view.log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n');
+          const name = 'comet-' + new Date().toISOString().slice(0, 10) + '.log';
+          const r = await comet.exportLog(text, name);
+          toast(r.ok ? '已导出 ' + r.path : (r.canceled ? '已取消导出' : '导出失败：' + r.error));
+          return;
+        }
+        if (act === 'clear') {
+          await comet.clearSession(view.sessionId);
+          view.log.querySelectorAll('.ln').forEach(line => line.remove());
+          renderHex([], view.sessionId);
+          toast('日志已清空');
+          return;
+        }
+        return;
+      }
+      focusedPaneId = pane.id;
+      if (pane.sessionId && pane.sessionId !== sessionId) await activateSession(pane.sessionId);
+      else refreshPaneMeta();
     });
 
     // 视图 / 过滤 / 选项
@@ -1404,25 +1501,33 @@
       $$('#viewSeg button').forEach(x => x.classList.remove('on'));
       b.classList.add('on');
       hexView = b.dataset.view === 'hex';
-      for (const [id, view] of paneViews) {
-        view.log.classList.toggle('off', hexView);
-        view.hex.classList.toggle('on', hexView);
-        if (hexView) paintHex(id);
-      }
+      for (const view of paneViews.values()) view.hexOn = hexView;
+      refreshPaneMeta();
+      if (hexView) for (const view of paneViews.values()) if (view.sessionId) paintHex(view.sessionId);
       toast(hexView ? 'HEX 视图' : '文本视图');
     }));
     $$('.chip[data-filter]').forEach(c => c.addEventListener('click', () => {
       c.classList.toggle('on');
-      filters[c.dataset.filter] = c.classList.contains('on');
+      const key = c.dataset.filter;
+      filters[key] = c.classList.contains('on');
+      for (const view of paneViews.values()) view.filters[key] = filters[key];
       applyFilters();
       persist({ filters: { ...filters } });
     }));
     $('#tsChip').addEventListener('click', () => {
       showTs = !showTs;
-      syncTimestamps();
+      for (const view of paneViews.values()) view.showTs = showTs;
+      refreshPaneMeta();
       persist({ showTs });
     });
-    $('#scrollChip').addEventListener('click', e => { autoScroll = !autoScroll; e.currentTarget.classList.toggle('on', autoScroll); persist({ autoScroll }); toast(autoScroll ? '自动滚动：开' : '自动滚动：关'); });
+    $('#scrollChip').addEventListener('click', e => {
+      autoScroll = !autoScroll;
+      for (const view of paneViews.values()) view.autoScroll = autoScroll;
+      refreshPaneMeta();
+      e.currentTarget.classList.toggle('on', autoScroll);
+      persist({ autoScroll });
+      toast(autoScroll ? '自动滚动：开' : '自动滚动：关');
+    });
     $$('.opt').forEach(o => o.addEventListener('click', () => {
       o.classList.toggle('on');
       opts[o.dataset.opt] = o.classList.contains('on');
@@ -1446,23 +1551,20 @@
     $('#clearBtn').addEventListener('click', async () => {
       if (!sessionId) return;
       await comet.clearSession(sessionId);
-      const pane = paneViews.get(sessionId);
-      pane?.log.querySelectorAll('.ln').forEach(line => line.remove());
+      panesShowing(sessionId).forEach(pane => pane.log.querySelectorAll('.ln').forEach(line => line.remove()));
       renderHex([], sessionId);
       applyFilters();
       toast('日志已清空');
     });
     $('#copyBtn').addEventListener('click', async () => {
-      const text = paneViews.get(sessionId)?.log.querySelectorAll('.ln')
-        ? Array.from(paneViews.get(sessionId).log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n')
-        : '';
+      const pane = paneViews.get(focusedPane()?.id);
+      const text = pane ? Array.from(pane.log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n') : '';
       await comet.copyText(text);
       toast('日志已复制');
     });
     $('#exportBtn').addEventListener('click', async () => {
-      const text = paneViews.get(sessionId)?.log.querySelectorAll('.ln')
-        ? Array.from(paneViews.get(sessionId).log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n')
-        : '';
+      const pane = paneViews.get(focusedPane()?.id);
+      const text = pane ? Array.from(pane.log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n') : '';
       const name = 'comet-' + new Date().toISOString().slice(0, 10) + '.log';
       const r = await comet.exportLog(text, name);
       toast(r.ok ? '已导出 ' + r.path : (r.canceled ? '已取消导出' : '导出失败：' + r.error));
@@ -1530,7 +1632,7 @@
     comet.on('serial:frame', renderFrame);
     comet.on('serial:modem', m => { if (m.sessionId === sessionId) renderModem(m); });
     comet.on('serial:data', d => {
-      if (paneViews.has(d.sessionId)) renderHex(d.rows, d.sessionId);
+      if (panesShowing(d.sessionId).length) renderHex(d.rows, d.sessionId);
     });
     comet.on('serial:status', s => applyStatus(s));
     comet.on('serial:ports', list => { ports = list; renderPorts(); });
@@ -1607,9 +1709,10 @@
     window.__cometTest = {
       addTab,
       splitSession,
-      closeGroup,
+      closePane,
       closeTab,
-      groups: () => groupLeaves().map(group => ({ id: group.id, tabs: [...group.tabs], active: group.active }))
+      panes: () => paneList().map(pane => ({ id: pane.id, sessionId: pane.sessionId })),
+      sessions: () => [...sessionOrder]
     };
   }
 

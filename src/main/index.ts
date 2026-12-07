@@ -121,11 +121,12 @@ app.whenReady().then(() => {
         noQuickConnect: false,
         selectionState: false,
         navToggleWorks: false,
-        noGlobalTabs: false,
+        topTabs: false,
         paneStructure: false,
-        groupedBeforeSplit: false,
+        twoTabsOnePane: false,
         splitWorks: false,
         menuSplitWorks: false,
+        paneCloseWorks: false,
         tabCloseWorks: false
       };
       try {
@@ -134,7 +135,7 @@ app.whenReady().then(() => {
             const result = {
               done: window.__cometBootDone === true,
               err: String(window.__cometBootError || ""),
-              tabs: document.querySelectorAll("#splitWorkspace .pane-tab").length,
+              tabs: document.querySelectorAll("#tabs .tab").length,
               noQuickConnect: !document.getElementById("quickConn"),
               selectionState: document.getElementById("stateText").textContent === "SELECT PORT",
               navToggleWorks: (() => {
@@ -146,55 +147,65 @@ app.whenReady().then(() => {
                 return open && getComputedStyle(nav).display === "none";
               })(),
               settingsBtn: !!document.getElementById("openSettings"),
-              noGlobalTabs: !document.getElementById("tabs"),
+              topTabs: !!document.querySelector(".titlebar #tabs") && !!document.getElementById("tabAdd"),
               paneStructure: (() => {
                 const panes = document.querySelectorAll("#splitWorkspace .session-pane");
                 return panes.length === 1 &&
-                  !!panes[0].querySelector(".pane-tabs") &&
-                  !!panes[0].querySelector(".pane-add");
+                  !!panes[0].querySelector(".pane-head") &&
+                  !!panes[0].querySelector(".log") &&
+                  !!panes[0].querySelector(".hexpane") &&
+                  !!panes[0].querySelector(".pane-tools[hidden]");
               })(),
-              groupedBeforeSplit: false,
+              twoTabsOnePane: false,
               splitWorks: false,
               menuSplitWorks: false,
-              tabCloseWorks: false,
-              tabsPerGroup: []
+              paneCloseWorks: false,
+              tabCloseWorks: false
             };
             const test = window.__cometTest;
             if (test) {
               const wait = () => new Promise(resolve => setTimeout(resolve, 80));
               await test.addTab("COM6");
               const second = await test.addTab("COM4");
-              result.groupedBeforeSplit = document.querySelectorAll("#splitWorkspace .pane-tabs").length === 1 &&
-                document.querySelectorAll("#splitWorkspace .pane-tab").length === 2;
+              result.twoTabsOnePane = document.querySelectorAll("#tabs .tab").length === 2 &&
+                document.querySelectorAll("#splitWorkspace .session-pane").length === 1;
               test.splitSession(second.dataset.session, "right");
               await wait();
               const third = await test.addTab("COM8");
               test.splitSession(third.dataset.session, "down");
               await wait();
               const panes = Array.from(document.querySelectorAll("#splitWorkspace .session-pane"));
-              result.tabsPerGroup = panes.map(pane => pane.querySelectorAll(".pane-tab").length);
-              result.splitWorks = panes.length === 3 &&
+              result.splitWorks = document.querySelectorAll("#tabs .tab").length === 3 &&
+                panes.length === 3 &&
+                document.body.classList.contains("split-mode") &&
+                getComputedStyle(document.querySelector(".console-bar")).display === "none" &&
                 !!document.querySelector("#splitWorkspace .split-group.horizontal") &&
                 !!document.querySelector("#splitWorkspace .split-group.vertical") &&
-                panes.every(pane => {
-                  const view = pane.querySelector(".pane-body > .session-view");
-                  return !!pane.querySelector(".pane-tabs") &&
-                    pane.querySelectorAll(".pane-tab").length === 1 &&
-                    !!view && !view.hidden;
-                });
-
+                panes.every(pane => !!pane.querySelector(".pane-head") &&
+                  !!pane.querySelector(".log") &&
+                  !!pane.querySelector(".pane-tools:not([hidden])") &&
+                  pane.querySelectorAll(".pane-filter").length === 3 &&
+                  pane.querySelectorAll(".pane-tools .bar-right [data-act]").length === 5);
+              result.paneCloseWorks = (() => {
+                const close = document.querySelector("#splitWorkspace .session-pane .pane-close");
+                if (!close) return false;
+                close.click();
+                return document.querySelectorAll("#splitWorkspace .session-pane").length === 2 &&
+                  document.querySelectorAll("#tabs .tab").length === 3;
+              })();
+              await wait();
               const fourth = await test.addTab("COM10");
-              const menuTab = document.querySelector('#splitWorkspace .pane-tab[data-session="' + fourth.dataset.session + '"]');
+              const menuTab = document.querySelector('#tabs .tab[data-session="' + fourth.dataset.session + '"]');
               menuTab.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, clientX: 40, clientY: 40 }));
               document.querySelector('#tabContextMenu [data-split-direction="right"]').click();
               await wait();
-              result.menuSplitWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 4;
-
-              const closeButton = document.querySelector('#splitWorkspace .pane-tab[data-session="' + fourth.dataset.session + '"] .pane-tab-x');
+              result.menuSplitWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 3 &&
+                document.querySelectorAll("#tabs .tab").length === 4;
+              const closeButton = document.querySelector('#tabs .tab[data-session="' + fourth.dataset.session + '"] .x');
               if (closeButton) closeButton.click();
               await wait();
-              result.tabCloseWorks = document.querySelectorAll("#splitWorkspace .session-pane").length === 3 &&
-                !document.querySelector('#splitWorkspace .pane-tab[data-session="' + fourth.dataset.session + '"]');
+              result.tabCloseWorks = document.querySelectorAll("#tabs .tab").length === 3 &&
+                !document.querySelector('#tabs .tab[data-session="' + fourth.dataset.session + '"]');
             }
             return JSON.stringify(result);
           })()`
@@ -205,11 +216,12 @@ app.whenReady().then(() => {
           noQuickConnect: boolean;
           selectionState: boolean;
           navToggleWorks: boolean;
-          noGlobalTabs: boolean;
+          topTabs: boolean;
           paneStructure: boolean;
-          groupedBeforeSplit: boolean;
+          twoTabsOnePane: boolean;
           splitWorks: boolean;
           menuSplitWorks: boolean;
+          paneCloseWorks: boolean;
           tabCloseWorks: boolean;
         };
         parsed = result;
@@ -233,17 +245,17 @@ app.whenReady().then(() => {
         smokeErrors++;
         console.error('[smoke] 新建会话状态 / 连接按钮 / 侧边栏切换检查失败');
       }
-      if (bootDone && (!parsed.noGlobalTabs || !parsed.paneStructure || !parsed.groupedBeforeSplit)) {
+      if (bootDone && (!parsed.topTabs || !parsed.paneStructure || !parsed.twoTabsOnePane)) {
         smokeErrors++;
-        console.error('[smoke] 分组标签栏结构检查失败');
+        console.error('[smoke] 顶部会话标签 / 分栏结构检查失败');
       }
       if (bootDone && !parsed.splitWorks) {
         smokeErrors++;
         console.error('[smoke] 会话日志分栏交互检查失败');
       }
-      if (bootDone && (!parsed.menuSplitWorks || !parsed.tabCloseWorks)) {
+      if (bootDone && (!parsed.menuSplitWorks || !parsed.paneCloseWorks || !parsed.tabCloseWorks)) {
         smokeErrors++;
-        console.error('[smoke] 右键分栏 / 关闭标签检查失败');
+        console.error('[smoke] 右键分栏 / 关闭分栏 / 关闭标签检查失败');
       }
       diag('[result] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors + ' tabs=' + tabsAtBoot);
       console.log('[smoke] bootDone=' + bootDone + ' consoleErrors=' + smokeErrors);
