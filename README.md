@@ -6,7 +6,7 @@
 
 只需要生成免安装、双击即用的 exe 时，执行 `npm run dist:portable`，产物为 `release/Comet-Serial-Studio-Portable-<版本>-x64.exe`，可直接复制到其他 Windows 电脑运行，无需安装。
 
-`electron-builder.yml` 中已设置 `npmRebuild: false`：serialport 与 koffi 使用打包内的 N-API 预编译二进制，不需要在打包时重新执行 node-gyp 编译。
+Windows 包中的 serialport 和 koffi 只携带目标架构的预编译文件。`electron-builder.yml` 设置了 `npmRebuild: false`，打包时无需重新运行 node-gyp。
 
 ### 串口重连
 

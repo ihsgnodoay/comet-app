@@ -17,6 +17,9 @@ asarUnpack:
   - node_modules/@serialport/**
 win:
   icon: build/icon.ico
+  files:
+    - "!node_modules/koffi/build/koffi/!(win32_${arch})/**/*"
+    - "!node_modules/@serialport/bindings-cpp/prebuilds/!(win32-${arch})/**/*"
   target:
     - nsis
     - portable

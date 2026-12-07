@@ -5,8 +5,7 @@
  *   1. tsc 编译 main / preload / shared → out/
  *   2. 把 renderer 静态文件原样复制到 out/renderer/（不改一个字节的 CSS / DOM）
  *
- * 不调用 vite build：renderer 用 classic script，Electron 直接 loadFile，
- * 避免 file:// 下 ESM 的 CORS 限制；vite.config.ts 留给后续 React 化。
+ * renderer 用 classic script，由 Electron 直接通过 file:// 加载。
  */
 const { execFileSync } = require('node:child_process');
 const fs = require('node:fs');

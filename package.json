@@ -24,8 +24,7 @@
     "@types/node": "^18.19.0",
     "electron": "28.3.3",
     "electron-builder": "^24.13.3",
-    "typescript": "^5.7.2",
-    "vite": "^5.4.11"
+    "typescript": "^5.7.2"
   },
   "allowScripts": {
     "electron@28.3.3": true
