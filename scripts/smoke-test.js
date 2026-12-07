@@ -114,6 +114,36 @@ check('RX 文本行拆分 + 字节统计 + HEX 转储', () => {
   assert.ok(s.hexRows(id).length > 0);
 });
 
+check('HEX 保留最新 64 KiB，跨回绕时保留字节顺序和偏移', () => {
+  const s = new SessionStore();
+  const id = s.list()[0].id;
+  const capacity = 64 * 1024;
+  const data = Buffer.from(Array.from({ length: capacity * 2 + 37 }, (_, i) => i % 251));
+  const pushes = [capacity - 7, 12, capacity + 32];
+  let end = 0;
+  for (const length of pushes) {
+    const chunk = Buffer.from(data.subarray(end, end + length));
+    s.pushRx(id, chunk, false);
+    chunk.fill(0);
+    end += length;
+    const rows = s.hexRows(id);
+    const expected = data.subarray(end - 1024, end);
+    assert.equal(rows.length, 64);
+    assert.equal(rows[0].offset, (Math.min(end, capacity) - 1024).toString(16).toUpperCase());
+    assert.deepEqual(Buffer.from(rows.map(row => row.bytes).join('').replace(/ /g, ''), 'hex'), expected);
+    assert.equal(rows.map(row => row.ascii).join(''),
+      Array.from(expected, b => b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.').join(''));
+    assert.equal(s.stats(id).rxBytes, end);
+    const history = s.hexRows(id, capacity / 16);
+    assert.deepEqual(Buffer.from(history.map(row => row.bytes).join('').replace(/ /g, ''), 'hex'),
+      data.subarray(Math.max(0, end - capacity), end));
+  }
+  s.clear(id);
+  assert.deepEqual(s.hexRows(id), []);
+  s.pushRx(id, Buffer.from('A'), false);
+  assert.deepEqual(s.hexRows(id), [{ offset: '0000', bytes: '41', ascii: 'A' }]);
+});
+
 check('RX 编码自动识别与手动选择，逐字节拆包', () => {
   const cases = [
     [undefined, 'e4b8ade69687204f4b0d0a', '中文 OK'],

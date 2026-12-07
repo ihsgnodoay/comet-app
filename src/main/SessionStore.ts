@@ -12,19 +12,10 @@ const MAX_HEX_BYTES = 64 * 1024;
 const THROUGHPUT_POINTS = 60;
 const HEX_BYTE = Array.from({ length: 256 }, (_, b) => b.toString(16).toUpperCase().padStart(2, '0'));
 
-function appendHex(current: Buffer, chunk: Buffer): Buffer {
-  const nextLen = current.length + chunk.length;
-  if (chunk.length === 0) return current;
-  if (nextLen <= MAX_HEX_BYTES) {
-    if (current.length === 0) return Buffer.from(chunk);
-    return Buffer.concat([current, chunk]);
-  }
-  if (chunk.length >= MAX_HEX_BYTES) return Buffer.from(chunk.subarray(chunk.length - MAX_HEX_BYTES));
-  const keep = MAX_HEX_BYTES - chunk.length;
-  const merged = Buffer.allocUnsafe(MAX_HEX_BYTES);
-  current.copy(merged, 0, current.length - keep);
-  chunk.copy(merged, keep);
-  return merged;
+interface HexBuffer {
+  data: Buffer;
+  next: number;
+  length: number;
 }
 
 interface Sample {
@@ -41,7 +32,7 @@ interface Session {
   openedAt: number;
   frameCount: number;
   frameErrors: number;
-  hex: Buffer;
+  hex?: HexBuffer;
   text?: SerialText;
   rxRecent: Sample[];
   txRecent: Sample[];
@@ -82,7 +73,6 @@ export class SessionStore {
       openedAt: Date.now(),
       frameCount: 0,
       frameErrors: 0,
-      hex: Buffer.alloc(0),
       rxRecent: [],
       txRecent: [],
       rxSeries: new Array(THROUGHPUT_POINTS).fill(0),
@@ -126,7 +116,16 @@ export class SessionStore {
     const s = this.get(sessionId);
     s.rxBytes += chunk.length;
     s.rxRecent.push({ t: Date.now(), n: chunk.length });
-    s.hex = appendHex(s.hex, chunk);
+    if (chunk.length > 0) {
+      const hex = s.hex ??= { data: Buffer.allocUnsafe(MAX_HEX_BYTES), next: 0, length: 0 };
+      const length = Math.min(chunk.length, MAX_HEX_BYTES);
+      const start = chunk.length - length;
+      const first = Math.min(length, MAX_HEX_BYTES - hex.next);
+      chunk.copy(hex.data, hex.next, start, start + first);
+      if (first < length) chunk.copy(hex.data, 0, start + first);
+      hex.next = (hex.next + length) % MAX_HEX_BYTES;
+      hex.length = Math.min(hex.length + length, MAX_HEX_BYTES);
+    }
     return decodeText ? this.pushReceiveText(sessionId, chunk) : [];
   }
 
@@ -199,22 +198,24 @@ export class SessionStore {
   }
 
   hexRows(sessionId: string, maxRows = 64): HexRow[] {
-    const bytes = this.get(sessionId).hex;
-    const start = Math.max(0, bytes.length - maxRows * 16);
+    const hex = this.get(sessionId).hex;
+    if (!hex) return [];
+    const oldest = (hex.next - hex.length + MAX_HEX_BYTES) % MAX_HEX_BYTES;
+    const start = Math.max(0, hex.length - maxRows * 16);
     const rows: HexRow[] = [];
-    for (let off = start; off < bytes.length; off += 16) {
-      const end = Math.min(off + 16, bytes.length);
-      let hex = '';
+    for (let off = start; off < hex.length; off += 16) {
+      const end = Math.min(off + 16, hex.length);
+      let bytes = '';
       let ascii = '';
       for (let i = off; i < end; i++) {
-        const b = bytes[i];
-        if (i > off) hex += ' ';
-        hex += HEX_BYTE[b];
+        const b = hex.data[(oldest + i) % MAX_HEX_BYTES];
+        if (i > off) bytes += ' ';
+        bytes += HEX_BYTE[b];
         ascii += b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : '.';
       }
       rows.push({
         offset: off.toString(16).toUpperCase().padStart(4, '0'),
-        bytes: hex,
+        bytes,
         ascii
       });
     }
@@ -224,7 +225,7 @@ export class SessionStore {
   clear(sessionId: string): void {
     const s = this.get(sessionId);
     s.lines = [];
-    s.hex = Buffer.alloc(0);
+    s.hex = undefined;
     s.text?.discard();
     s.rxBytes = 0;
     s.txBytes = 0;
