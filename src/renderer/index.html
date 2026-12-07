@@ -1176,12 +1176,12 @@
 
 		/* 分栏时使用卡片式窗口：圆角、描边、间距和阴影 */
 		.split-workspace.split-multi {
-			gap: 8px;
-			padding: 4px 6px 6px
+			gap: 4px;
+			padding: 0 2px
 		}
 
 		.split-workspace.split-multi .split-group {
-			gap: 8px
+			gap: 4px
 		}
 
 		.split-workspace.split-multi .session-pane {
@@ -1294,14 +1294,11 @@
 		}
 
 		.pane-tools {
-			height: 30px;
-			flex: none;
+			flex: 1 1 auto;
+			min-width: 0;
 			display: flex;
 			align-items: center;
-			gap: 6px;
-			padding: 0 8px;
-			border-bottom: 1px solid var(--line);
-			background: var(--bg-1);
+			gap: 5px;
 			overflow-x: auto;
 			overflow-y: hidden;
 			scrollbar-width: none

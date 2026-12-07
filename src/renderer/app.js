@@ -358,7 +358,8 @@
     const hex = document.createElement('div');
     hex.className = 'hexpane';
     hex.innerHTML = '<div class="hex-head"><span>OFFSET</span><span>HEX</span><span>ASCII</span></div>';
-    root.append(head, tools, log, hex);
+    head.insertBefore(tools, head.querySelector('.pane-port'));
+    root.append(head, log, hex);
     const base = paneViews.get(focusedPaneId);
     view = {
       root,
