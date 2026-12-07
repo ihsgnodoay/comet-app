@@ -154,7 +154,8 @@ app.whenReady().then(() => {
                   !!panes[0].querySelector(".pane-head") &&
                   !!panes[0].querySelector(".log") &&
                   !!panes[0].querySelector(".hexpane") &&
-                  !!panes[0].querySelector(".pane-tools[hidden]");
+                  !!panes[0].querySelector(".pane-tools[hidden]") &&
+                  !!panes[0].querySelector(".pane-sendbar[hidden]");
               })(),
               twoTabsOnePane: false,
               splitWorks: false,
@@ -179,11 +180,15 @@ app.whenReady().then(() => {
                 panes.length === 3 &&
                 document.body.classList.contains("split-mode") &&
                 getComputedStyle(document.querySelector(".console-bar")).display === "none" &&
+                getComputedStyle(document.querySelector(".main > .sendbar")).display === "none" &&
                 !!document.querySelector("#splitWorkspace .split-group.horizontal") &&
                 !!document.querySelector("#splitWorkspace .split-group.vertical") &&
                 panes.every(pane => !!pane.querySelector(".pane-head") &&
                   !!pane.querySelector(".log") &&
                   !!pane.querySelector(".pane-tools:not([hidden])") &&
+                  !!pane.querySelector(".pane-sendbar:not([hidden]) .pane-send-input") &&
+                  pane.querySelectorAll(".pane-sendbar .opt").length === 4 &&
+                  pane.querySelectorAll(".pane-sendbar .qcmd").length === 3 &&
                   pane.querySelectorAll(".pane-filter").length === 3 &&
                   pane.querySelectorAll(".pane-tools .bar-right [data-act]").length === 5);
               result.paneCloseWorks = (() => {

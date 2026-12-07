@@ -10,6 +10,8 @@ files:
   - "!out/main/MockSerial.js"
   - "!out/main/MockSerial.js.map"
 asar: true
+# serialport / koffi 都带 N-API 预编译二进制，无需在打包时再次 node-gyp 重建
+npmRebuild: false
 asarUnpack:
   - node_modules/serialport/**
   - node_modules/@serialport/**

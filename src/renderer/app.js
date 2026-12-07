@@ -43,6 +43,7 @@
   let tabSeq = 1;
   let hueSeq = 0;
   let paneSeq = 1;
+  let lastMulti = false;
   let sessionOrder = [];             // 顶部会话标签顺序
   let previousSessionId = null;
   const sessionMeta = new Map();    // sessionId -> { name, hue, deviceId, port }
@@ -358,8 +359,51 @@
     const hex = document.createElement('div');
     hex.className = 'hexpane';
     hex.innerHTML = '<div class="hex-head"><span>OFFSET</span><span>HEX</span><span>ASCII</span></div>';
+    const sendbar = document.createElement('div');
+    sendbar.className = 'pane-sendbar';
+    sendbar.hidden = true;
+    const sendInputWrap = document.createElement('div');
+    sendInputWrap.className = 'send-input';
+    sendInputWrap.innerHTML = icon('i-terminal') +
+      '<input class="pane-send-input" placeholder="输入指令或数据，按 Enter 发送…" autocomplete="off" spellcheck="false">' +
+      '<span class="kbd">Enter</span>';
+    const sendActions = document.createElement('div');
+    sendActions.className = 'send-actions';
+    const sendMeta = document.createElement('div');
+    sendMeta.className = 'send-meta';
+    const makeOpt = (key, label) => {
+      const button = document.createElement('button');
+      button.className = 'opt';
+      button.dataset.opt = key;
+      button.innerHTML = '<span class="tick">' + icon('i-check') + '</span>' + label;
+      return button;
+    };
+    const sendOptsInit = { ...opts };
+    const optBtns = [
+      makeOpt('hex', 'HEX 发送'),
+      makeOpt('crlf', '追加 CRLF'),
+      makeOpt('timer', '定时 1000ms'),
+      makeOpt('echo', '本地回显')
+    ];
+    optBtns.forEach(button => {
+      button.classList.toggle('on', !!sendOptsInit[button.dataset.opt]);
+      sendMeta.appendChild(button);
+    });
+    const sep = document.createElement('div');
+    sep.className = 'sep';
+    const qLabel = document.createElement('span');
+    qLabel.className = 'q-label';
+    qLabel.textContent = '快捷';
+    const quickHost = document.createElement('span');
+    quickHost.className = 'pane-qcmds';
+    sendMeta.append(sep, qLabel, quickHost);
+    const sendBtn = document.createElement('button');
+    sendBtn.className = 'send-btn';
+    sendBtn.innerHTML = icon('i-send') + '发送';
+    sendActions.append(sendMeta, sendBtn);
+    sendbar.append(sendInputWrap, sendActions);
     head.insertBefore(tools, head.querySelector('.pane-port'));
-    root.append(head, log, hex);
+    root.append(head, log, hex, sendbar);
     const base = paneViews.get(focusedPaneId);
     view = {
       root,
@@ -367,6 +411,13 @@
       hex,
       head,
       tools,
+      sendbar,
+      sendInput: sendInputWrap.querySelector('.pane-send-input'),
+      sendBtn,
+      sendOpts: sendOptsInit,
+      optBtns,
+      quickHost,
+      timer: null,
       sessionId: pane.sessionId,
       filters: { ...(base?.filters || filters) },
       hexOn: base?.hexOn ?? hexView,
@@ -381,8 +432,69 @@
       port: head.querySelector('.pane-port'),
       close: head.querySelector('.pane-close')
     };
+    if (base?.sendOpts) {
+      view.sendOpts = { ...base.sendOpts };
+      view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+    }
     paneViews.set(pane.id, view);
+    fillPaneQuick(view);
+    view.sendInput.addEventListener('keydown', e => {
+      if (e.key === 'Enter') { e.preventDefault(); void sendFromPane(view); }
+    });
+    view.sendBtn.addEventListener('click', () => void sendFromPane(view));
+    view.optBtns.forEach(button => {
+      button.addEventListener('click', () => {
+        const key = button.dataset.opt;
+        view.sendOpts[key] = !view.sendOpts[key];
+        button.classList.toggle('on', view.sendOpts[key]);
+        if (key === 'timer') {
+          clearInterval(view.timer);
+          view.timer = null;
+          if (view.sendOpts.timer) {
+            view.timer = setInterval(() => void sendFromPane(view), settings?.timerIntervalMs || 1000);
+          }
+        }
+      });
+    });
     return view;
+  }
+
+  function fillPaneQuick(view) {
+    view.quickHost.replaceChildren();
+    quickCmds.slice(0, 3).forEach(q => {
+      const button = document.createElement('button');
+      button.className = 'qcmd';
+      button.dataset.cmd = q.cmd;
+      button.textContent = q.cmd;
+      button.addEventListener('click', () => {
+        view.sendInput.value = q.cmd;
+        view.sendInput.focus();
+      });
+      view.quickHost.appendChild(button);
+    });
+  }
+
+  function resetPaneTimer(view) {
+    if (!view) return;
+    clearInterval(view.timer);
+    view.timer = null;
+    view.sendOpts.timer = false;
+    view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+  }
+
+  async function sendFromPane(view) {
+    const raw = view.sendInput.value.trim();
+    if (!raw) { toast('先写点东西再发送吧'); return; }
+    if (!view.sessionId) { toast('先打开一个会话'); return; }
+    if (!isSessionConnected(view.sessionId)) { toast('此会话未连接串口'); return; }
+    const o = view.sendOpts;
+    if (o.hex) {
+      const cleaned = raw.replace(/0x/gi, '').replace(/[^0-9a-f]/gi, '');
+      if (!cleaned || cleaned.length % 2 !== 0) { toast('HEX 模式需要偶数个十六进制字符'); return; }
+    }
+    const res = await comet.send({ sessionId: view.sessionId, text: raw, hex: o.hex, crlf: o.crlf, echo: o.echo });
+    if (!res.ok) { toast('发送失败：' + res.error); return; }
+    view.sendInput.value = '';
   }
 
   function updatePaneHead(pane) {
@@ -398,6 +510,7 @@
     const single = paneList().length <= 1;
     view.head.hidden = single;
     view.tools.hidden = single;
+    view.sendbar.hidden = single;
     view.filterBtns.forEach(btn => btn.classList.toggle('on', !!view.filters[btn.dataset.filter]));
     view.viewBtns.forEach(btn => btn.classList.toggle('on', (btn.dataset.view === 'hex') === view.hexOn));
     view.tsBtn.classList.toggle('on', view.showTs);
@@ -416,6 +529,21 @@
     const multi = paneList().length > 1;
     workspace.classList.toggle('split-multi', multi);
     document.body.classList.toggle('split-mode', multi);
+    if (multi && !lastMulti) {
+      clearInterval(simTimer);
+      simTimer = null;
+      opts.timer = false;
+      $$('.sendbar .opt').forEach(button => button.classList.toggle('on', !!opts[button.dataset.opt]));
+    }
+    if (!multi && lastMulti) {
+      for (const view of paneViews.values()) {
+        clearInterval(view.timer);
+        view.timer = null;
+        view.sendOpts.timer = false;
+        view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+      }
+    }
+    lastMulti = multi;
     const append = (node, host) => {
       if (node.type === 'split') {
         const el = document.createElement('div');
@@ -436,8 +564,10 @@
         hexView = view.hexOn;
         showTs = view.showTs;
         autoScroll = view.autoScroll;
+        opts = { ...opts, ...view.sendOpts };
         $$('.chip[data-filter]').forEach(chip => chip.classList.toggle('on', !!filters[chip.dataset.filter]));
         $$('#viewSeg button').forEach(btn => btn.classList.toggle('on', (btn.dataset.view === 'hex') === hexView));
+        $$('.sendbar .opt').forEach(button => button.classList.toggle('on', !!opts[button.dataset.opt]));
         $('#tsChip').classList.toggle('on', showTs);
         $('#scrollChip').classList.toggle('on', autoScroll);
       }
@@ -445,6 +575,7 @@
     const alive = new Set(paneList().map(pane => pane.id));
     for (const [id, view] of paneViews) {
       if (!alive.has(id)) {
+        clearInterval(view.timer);
         view.root.remove();
         paneViews.delete(id);
         lineQueues.delete(id);
@@ -529,6 +660,7 @@
         ? previousSessionId
         : sessionOrder.find(sid => sid !== id && !paneOfSession(sid)) || null;
       if (fallback) source.sessionId = fallback;
+      if (fallback) resetPaneTimer(paneViews.get(source.id));
     }
     const horizontal = direction === 'left' || direction === 'right';
     const before = direction === 'left' || direction === 'up';
@@ -572,7 +704,15 @@
     lineQueues.delete(id);
     hexCache.delete(id);
     for (const pane of paneList()) {
-      if (pane.sessionId === id) pane.sessionId = null;
+      if (pane.sessionId !== id) continue;
+      const view = paneViews.get(pane.id);
+      if (view) {
+        clearInterval(view.timer);
+        view.timer = null;
+        view.sendOpts.timer = false;
+        view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+      }
+      pane.sessionId = null;
     }
   }
 
@@ -691,7 +831,7 @@
       b.addEventListener('click', () => fillCmd(q.cmd));
       ql.appendChild(b);
     });
-    const meta = $('.send-meta');
+    const meta = $('.main > .sendbar')?.querySelector('.send-meta');
     meta.querySelectorAll('.qcmd').forEach(n => n.remove());
     quickCmds.slice(0, 3).forEach(q => {
       const b = document.createElement('button');
@@ -701,6 +841,7 @@
       b.addEventListener('click', () => fillCmd(q.cmd));
       meta.appendChild(b);
     });
+    for (const view of paneViews.values()) fillPaneQuick(view);
   }
 
   function fillCmd(cmd, focus) {
@@ -1124,6 +1265,12 @@
   /** 显示新建会话表单；已打开的其他会话保留，可随时切回。 */
   function enterEmpty(device) {
     sessionDraft = true;
+    for (const view of paneViews.values()) {
+      clearInterval(view.timer);
+      view.timer = null;
+      view.sendOpts.timer = false;
+      view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+    }
     setNav(true, true);
     sessionId = null;
     syncConnectionControls();
@@ -1193,7 +1340,10 @@
       pane = makePane(id);
       layout = pane;
     } else {
-      if (pane.sessionId !== id) lineQueues.delete(pane.id);
+      if (pane.sessionId !== id) {
+        lineQueues.delete(pane.id);
+        resetPaneTimer(paneViews.get(pane.id));
+      }
       pane.sessionId = id;
     }
     focusedPaneId = pane.id;
@@ -1529,10 +1679,15 @@
       persist({ autoScroll });
       toast(autoScroll ? '自动滚动：开' : '自动滚动：关');
     });
-    $$('.opt').forEach(o => o.addEventListener('click', () => {
+    $$('.sendbar .opt').forEach(o => o.addEventListener('click', () => {
       o.classList.toggle('on');
-      opts[o.dataset.opt] = o.classList.contains('on');
-      if (o.dataset.opt === 'timer') {
+      const key = o.dataset.opt;
+      opts[key] = o.classList.contains('on');
+      for (const view of paneViews.values()) {
+        view.sendOpts[key] = opts[key];
+        view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+      }
+      if (key === 'timer') {
         clearInterval(simTimer);
         if (opts.timer) simTimer = setInterval(() => send(), settings?.timerIntervalMs || 1000);
         toast(opts.timer ? '定时发送：开' : '定时发送：关');
@@ -1660,7 +1815,7 @@
     syncTimestamps();
     $('#scrollChip').classList.toggle('on', autoScroll);
     $$('.chip[data-filter]').forEach(c => c.classList.toggle('on', !!filters[c.dataset.filter]));
-    $$('.opt').forEach(o => o.classList.toggle('on', !!opts[o.dataset.opt]));
+    $$('.sendbar .opt').forEach(o => o.classList.toggle('on', !!opts[o.dataset.opt]));
     const baudSel = $$('.settings-body .sel select')[1];
     if (baudSel) baudSel.value = String(settings.serial.baudRate);
     setSelect($('#fReceiveEncoding'), settings.serial.receiveEncoding ?? 'auto');

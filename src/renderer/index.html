@@ -1177,7 +1177,7 @@
 		/* 分栏时使用卡片式窗口：圆角、描边、间距和阴影 */
 		.split-workspace.split-multi {
 			gap: 4px;
-			padding: 0 2px
+			padding: 0
 		}
 
 		.split-workspace.split-multi .split-group {
@@ -1674,7 +1674,7 @@
 			background: var(--bg-2);
 			border: 1px solid var(--line);
 			border-radius: 10px;
-			margin: 0 12px 10px;
+			margin: 0 1px;
 			padding: 10px 12px;
 			display: flex;
 			flex-direction: column;
@@ -1683,6 +1683,68 @@
 
 		.app.send-hidden .sendbar {
 			display: none
+		}
+
+		.pane-sendbar {
+			flex: none;
+			margin: 0;
+			padding: 8px 10px;
+			background: var(--bg-2);
+			border-top: 1px solid var(--line);
+			display: flex;
+			flex-direction: column;
+			gap: 7px
+		}
+
+		.pane-sendbar[hidden] {
+			display: none
+		}
+
+		.app.send-hidden .pane-sendbar {
+			display: none
+		}
+
+		body.split-mode .sendbar {
+			display: none
+		}
+
+		.pane-sendbar .send-input {
+			height: 32px;
+			padding: 0 9px
+		}
+
+		.pane-sendbar .send-input input {
+			font-size: 11.5px
+		}
+
+		.pane-sendbar .send-actions {
+			gap: 8px
+		}
+
+		.pane-qcmds {
+			display: contents
+		}
+
+		.pane-sendbar .opt {
+			height: 22px;
+			padding: 0 7px;
+			font-size: 10px
+		}
+
+		.pane-sendbar .q-label,
+		.pane-sendbar .qcmd {
+			font-size: 9.5px
+		}
+
+		.pane-sendbar .qcmd {
+			height: 20px;
+			padding: 0 6px
+		}
+
+		.pane-sendbar .send-btn {
+			height: 30px;
+			padding: 0 14px;
+			font-size: 11px
 		}
 
 		.send-input {
