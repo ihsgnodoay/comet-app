@@ -1153,11 +1153,11 @@
     { id: 'forest', name: 'Forest', sub: '深色 · 松绿', tone: 'dark', v: { '--bg-0': '#080D0A', '--bg-1': '#0C120E', '--bg-2': '#121A15', '--bg-3': '#18231C', '--line': 'rgba(140,200,160,.10)', '--line-2': 'rgba(140,200,160,.19)', '--t1': '#C6D6CB', '--t2': '#86A090', '--t3': '#5A7264', '--acc': '#35C27A', '--acc-2': '#5ADB9B', '--acc-soft': 'rgba(53,194,122,.14)', '--ok': '#35C27A', '--warn': '#E5C263', '--err': '#E06A5E', '--rx': '#7FD9AE', '--tx': '#B7C98E', '--sys': '#6F8378' } },
     { id: 'amber', name: 'Amber', sub: '深色 · 暖褐', tone: 'dark', v: { '--bg-0': '#0F0C08', '--bg-1': '#14100A', '--bg-2': '#1B1610', '--bg-3': '#241D15', '--line': 'rgba(220,190,150,.10)', '--line-2': 'rgba(220,190,150,.19)', '--t1': '#DDD2C2', '--t2': '#A2978A', '--t3': '#736A5E', '--acc': '#F0A24B', '--acc-2': '#FFBD75', '--acc-soft': 'rgba(240,162,75,.14)', '--ok': '#4FC08A', '--warn': '#F0C24B', '--err': '#E8694F', '--rx': '#F0B27A', '--tx': '#C9A6E8', '--sys': '#8A8072' } },
     { id: 'homebrew', name: 'Homebrew', sub: '深色 · 终端绿', tone: 'dark', v: {
-      '--bg-0': '#080A09', '--bg-1': '#0D100E', '--bg-2': '#151A17', '--bg-3': '#202822',
-      '--line': 'rgba(164,190,170,.15)', '--line-2': 'rgba(164,190,170,.28)',
-      '--t1': '#DCE6DE', '--t2': '#ACBEB0', '--t3': '#82978A',
-      '--acc': '#80C99A', '--acc-2': '#9CDBAF', '--acc-soft': 'rgba(128,201,154,.13)',
-      '--ok': '#75CB91', '--warn': '#DEBC71', '--err': '#E48686', '--rx': '#87CD9F', '--tx': '#82BEC6', '--sys': '#A1B8A7'
+      '--bg-0': '#040605', '--bg-1': '#0A0E0B', '--bg-2': '#101714', '--bg-3': '#18211C',
+      '--line': 'rgba(130, 190, 150, .12)', '--line-2': 'rgba(150, 220, 170, .24)',
+      '--t1': '#E4F2E8', '--t2': '#8EAA98', '--t3': '#5C7364',
+      '--acc': '#3DDC84', '--acc-2': '#6EE7A4', '--acc-soft': 'rgba(61, 220, 132, .16)',
+      '--ok': '#3DDC84', '--warn': '#E6C36A', '--err': '#F07178', '--rx': '#7DFFC3', '--tx': '#79D0E0', '--sys': '#7AA2FF'
     } },
     { id: 'comet-light', name: 'Comet Light', sub: '浅色 · 冷蓝', tone: 'light', v: { '--bg-0': '#F2F5FB', '--bg-1': '#FFFFFF', '--bg-2': '#F6F8FD', '--bg-3': '#EAEFF8', '--line': 'rgba(30,55,100,.10)', '--line-2': 'rgba(30,55,100,.19)', '--t1': '#1B2437', '--t2': '#5A6580', '--t3': '#8791A6', '--acc': '#2F7CF6', '--acc-2': '#1F65DE', '--acc-soft': 'rgba(47,124,246,.10)', '--ok': '#1A9E5C', '--warn': '#B8860B', '--err': '#D9453F', '--rx': '#0A7286', '--tx': '#6F5BD0', '--sys': '#78839A' } },
     { id: 'paper', name: 'Paper', sub: '浅色 · 米白', tone: 'light', v: { '--bg-0': '#F7F4EC', '--bg-1': '#FFFDF8', '--bg-2': '#F3EEE3', '--bg-3': '#E9E2D3', '--line': 'rgba(90,70,40,.12)', '--line-2': 'rgba(90,70,40,.22)', '--t1': '#2B2418', '--t2': '#6B5F4C', '--t3': '#A09580', '--acc': '#B4622A', '--acc-2': '#8F4A1D', '--acc-soft': 'rgba(180,98,42,.11)', '--ok': '#3E8E5A', '--warn': '#A9761B', '--err': '#C24B3E', '--rx': '#236970', '--tx': '#74519B', '--sys': '#8A7E6B' } },
@@ -1173,11 +1173,15 @@
 
   function applyTheme(id, save) {
     const t = THEMES.find(x => x.id === id) || THEMES[0];
-    Object.keys(t.v).forEach(k => document.documentElement.style.setProperty(k, t.v[k]));
+    const root = document.documentElement;
+    root.classList.add('theme-applying');
+    Object.keys(t.v).forEach(k => root.style.setProperty(k, t.v[k]));
     document.body.dataset.theme = t.id;
     document.body.dataset.tone = t.tone;
     $$('.theme-item').forEach(el => el.classList.toggle('active', el.dataset.themeId === t.id));
     $('#themeBtn').innerHTML = icon(t.tone === 'light' ? 'i-moon' : 'i-sun');
+    void root.offsetWidth;
+    root.classList.remove('theme-applying');
     if (save) persist({ theme: t.id });
   }
 
