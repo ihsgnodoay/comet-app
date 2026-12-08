@@ -6,7 +6,16 @@
 
 只需要生成免安装、双击即用的 exe 时，执行 `npm run dist:portable`，产物为 `release/Comet-Serial-Studio-Portable-<版本>-x64.exe`，可直接复制到其他 Windows 电脑运行，无需安装。
 
-Windows 包中的 serialport 和 koffi 只携带目标架构的预编译文件。`electron-builder.yml` 设置了 `npmRebuild: false`，打包时无需重新运行 node-gyp。
+Windows 版的 serialport 和 koffi 使用依赖包附带的预编译文件。项目安装和打包均无需重新编译这两个模块，Windows 安装包只携带目标架构的预编译文件。
+
+需要通过镜像下载 Electron 或打包工具时，在同一个 PowerShell 窗口中先设置以下变量，再运行安装或打包命令。
+
+```powershell
+$env:ELECTRON_MIRROR = 'https://npmmirror.com/mirrors/electron/'
+$env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-builder-binaries/'
+```
+
+如果 npm 提示用户级 `allow-scripts` 被项目的 `allowScripts` 覆盖，可在项目根目录运行 `npm install --userconfig .\.npmrc`。此命令仅在本次安装中使用项目的 npm 配置作为用户配置。
 
 ### 串口重连
 

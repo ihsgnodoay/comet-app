@@ -6,6 +6,27 @@
 const MAXDWORD = 0xffffffff;
 const ERROR_IO_PENDING = 997;
 const WAIT_OBJECT_0 = 0;
+const READ_WAIT_MS = 40;
+
+/** Windows OVERLAPPED 读的最终判定。取消和完成可能同时发生，成功的读必须交付字节。 */
+export interface ReadKernel {
+  reset(): void;
+  /** 立即完成返回字节数；io pending 返回 'pending'；硬失败返回 null。 */
+  readFile(): number | 'pending' | null;
+  wait(): boolean;
+  cancel(): void;
+  /** 取消或完成后的读结果；操作被中止时返回 null。 */
+  result(): number | null;
+}
+
+export function resolveRead(kernel: ReadKernel): number {
+  kernel.reset();
+  const immediate = kernel.readFile();
+  if (immediate === null) return 0;
+  if (immediate !== 'pending') return immediate;
+  if (!kernel.wait()) kernel.cancel();
+  return kernel.result() ?? 0;
+}
 
 type KoffiLib = {
   load(name: string): { func(definition: string): (...args: unknown[]) => unknown };
@@ -58,21 +79,20 @@ function loadApi(): NonNullable<typeof api> {
       });
     },
     read(handle: unknown, buffer: Buffer): number {
-      ResetEvent(event);
-      const got = [0];
-      const ok = ReadFile(handle, buffer, buffer.length, got, overlapped);
-      if (!ok && Number(GetLastError()) === ERROR_IO_PENDING) {
-        if (Number(WaitForSingleObject(event, 40)) !== WAIT_OBJECT_0) {
-          CancelIoEx(handle, overlapped);
-          const cancelled = [0];
-          GetOverlappedResult(handle, overlapped, cancelled, true);
-          return 0;
+      return resolveRead({
+        reset: () => { ResetEvent(event); },
+        readFile: () => {
+          const got = [0];
+          if (ReadFile(handle, buffer, buffer.length, got, overlapped)) return got[0];
+          return Number(GetLastError()) === ERROR_IO_PENDING ? 'pending' : null;
+        },
+        wait: () => Number(WaitForSingleObject(event, READ_WAIT_MS)) === WAIT_OBJECT_0,
+        cancel: () => { CancelIoEx(handle, overlapped); },
+        result: () => {
+          const done = [0];
+          return GetOverlappedResult(handle, overlapped, done, true) ? done[0] : null;
         }
-        const done = [0];
-        if (!GetOverlappedResult(handle, overlapped, done, false)) return 0;
-        return done[0];
-      }
-      return ok ? got[0] : 0;
+      });
     }
   };
   process.on('exit', () => { try { CloseHandle(event); } catch { /* 进程正在退出 */ } });

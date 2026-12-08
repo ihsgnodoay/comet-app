@@ -8,6 +8,7 @@ const assert = require('node:assert/strict');
 const { buildFrame, crc8, FrameParser } = require('../out/main/FrameParser.js');
 const { SessionStore } = require('../out/main/SessionStore.js');
 const { SerialText } = require('../out/main/SerialText.js');
+const iconv = require('iconv-lite');
 const { MockSerial } = require('../out/main/MockSerial.js');
 const { DEFAULT_SERIAL } = require('../out/shared/types.js');
 
@@ -99,6 +100,32 @@ check('单字节损坏时按 GB18030 恢复，仅坏字节显示为 \\xFF', () =
   const packet = Buffer.concat([gbk.subarray(0, 9), Buffer.from([0xff]), gbk.subarray(9), Buffer.from('\r\n')]);
   const lines = [...text.push(packet), ...text.flush()];
   assert.deepEqual(lines.map(line => line.text), ['第4张逻辑\\xFF图片基地址: 0x215f0c0']);
+});
+
+check('GBK 文本与二进制帧交替时，帧被剥离且两侧中文都完整', () => {
+  const store = new SessionStore();
+  const id = store.list()[0].id;
+  const text = new SerialText('gbk');
+  const parser = new FrameParser(() => undefined, chunk => {
+    for (const line of text.push(chunk)) store.addLine(id, 'rx', line.text);
+  });
+  const line = iconv.encode('取消VCC5 电流卡控参数更新成功\r\n', 'gbk');
+  parser.push(Buffer.concat([line, buildFrame(0x03, 0x10, [0, 0, 0, 0]), line]));
+  for (const entry of text.flush()) store.addLine(id, 'rx', entry.text);
+  assert.deepEqual(store.lines(id).map(entry => entry.text), [
+    '取消VCC5 电流卡控参数更新成功',
+    '取消VCC5 电流卡控参数更新成功'
+  ]);
+});
+
+check('GBK 流中同时存在 ASCII 和中文时，不会猜成 UTF-16', () => {
+  const text = new SerialText();
+  const lines = [
+    ...text.push(iconv.encode('取消VCC5 电量检测\r\n', 'gbk')),
+    ...text.push(iconv.encode('电压电流正常\r\n', 'gbk')),
+    ...text.flush()
+  ];
+  assert.deepEqual(lines.map(line => line.text), ['取消VCC5 电量检测', '电压电流正常']);
 });
 
 check('RX 文本行拆分 + 字节统计 + HEX 转储', () => {
