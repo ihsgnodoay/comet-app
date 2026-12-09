@@ -1577,11 +1577,20 @@
 		}
 
 		body[data-theme="homebrew"] .ln .msg {
-			color: #AFFFD7
+			color: #00B400
 		}
 
 		body[data-theme="homebrew"] :is(.chip.on, .opt.on, .tg.on) {
 			border-color: var(--line-2)
+		}
+
+		/* 工具栏文字用中性灰和琥珀色，和绿色的串口输出区分开 */
+		body[data-theme="homebrew"] :is(.console-bar, .pane-tools) :is(.chip, .seg button, .pane-filter, .pane-tool) {
+			color: #C8C8C8
+		}
+
+		body[data-theme="homebrew"] :is(.console-bar, .pane-tools) :is(.chip.on, .seg button.on, .pane-filter.on, .pane-tool.on) {
+			color: #DEBC71
 		}
 
 		.ln.hide {

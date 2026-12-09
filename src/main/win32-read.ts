@@ -5,14 +5,16 @@
  */
 const MAXDWORD = 0xffffffff;
 const ERROR_IO_PENDING = 997;
+const ERROR_OPERATION_ABORTED = 995;
 const WAIT_OBJECT_0 = 0;
 const READ_WAIT_MS = 40;
+const READ_BUFFER_SIZE = 4096;
 
 /** Windows OVERLAPPED 读的最终判定。取消和完成可能同时发生，成功的读必须交付字节。 */
 export interface ReadKernel {
   reset(): void;
-  /** 立即完成返回字节数；io pending 返回 'pending'；硬失败返回 null。 */
-  readFile(): number | 'pending' | null;
+  /** 立即完成返回字节数；io pending 返回 'pending'。 */
+  readFile(): number | 'pending';
   wait(): boolean;
   cancel(): void;
   /** 取消或完成后的读结果；操作被中止时返回 null。 */
@@ -22,7 +24,6 @@ export interface ReadKernel {
 export function resolveRead(kernel: ReadKernel): number {
   kernel.reset();
   const immediate = kernel.readFile();
-  if (immediate === null) return 0;
   if (immediate !== 'pending') return immediate;
   if (!kernel.wait()) kernel.cancel();
   return kernel.result() ?? 0;
@@ -31,6 +32,9 @@ export function resolveRead(kernel: ReadKernel): number {
 type KoffiLib = {
   load(name: string): { func(definition: string): (...args: unknown[]) => unknown };
   struct(name: string, fields: Record<string, string>): unknown;
+  alloc(type: string, length: number): unknown;
+  encode(pointer: unknown, type: string, value: unknown): void;
+  free(pointer: unknown): void;
   decode(value: Buffer, type: string): unknown;
 };
 
@@ -58,7 +62,8 @@ function loadApi(): NonNullable<typeof api> {
   });
   const kernel = koffi.load('kernel32.dll');
   const SetCommTimeouts = kernel.func('bool __stdcall SetCommTimeouts(void *hFile, COMMTIMEOUTS *lp)');
-  const ReadFile = kernel.func('bool __stdcall ReadFile(void *hFile, _Out_ uint8 *buf, uint32 len, _Out_ uint32 *n, OVERLAPPED *ov)');
+  const ReadFile = kernel.func('bool __stdcall ReadFile(void *hFile, uint8 *buf, uint32 len, _Out_ uint32 *n, OVERLAPPED *ov)');
+  const copyMemory = kernel.func('void __stdcall RtlMoveMemory(_Out_ uint8 *dest, const uint8 *src, uintptr len)');
   const GetOverlappedResult = kernel.func('bool __stdcall GetOverlappedResult(void *hFile, OVERLAPPED *ov, _Out_ uint32 *n, bool wait)');
   const CancelIoEx = kernel.func('bool __stdcall CancelIoEx(void *hFile, OVERLAPPED *ov)');
   const CreateEventW = kernel.func('void * __stdcall CreateEventW(void *attr, bool manual, bool initial, void *name)');
@@ -67,7 +72,10 @@ function loadApi(): NonNullable<typeof api> {
   const CloseHandle = kernel.func('bool __stdcall CloseHandle(void *h)');
   const GetLastError = kernel.func('uint32 __stdcall GetLastError()');
   const event = CreateEventW(null, true, false, null);
-  const overlapped = { Internal: 0, InternalHigh: 0, Offset: 0, OffsetHigh: 0, hEvent: event };
+  if (!event) throw new Error(`CreateEventW 失败 (${GetLastError()})`);
+  // ReadFile writes into both pointers after this call returns, so they must stay stable and out of JS memory.
+  const overlapped = koffi.alloc('OVERLAPPED', 1);
+  const nativeBuffer = koffi.alloc('uint8', READ_BUFFER_SIZE);
   api = {
     setTimeouts(handle: unknown): boolean {
       return !!SetCommTimeouts(handle, {
@@ -79,23 +87,37 @@ function loadApi(): NonNullable<typeof api> {
       });
     },
     read(handle: unknown, buffer: Buffer): number {
-      return resolveRead({
-        reset: () => { ResetEvent(event); },
+      const count = resolveRead({
+        reset: () => {
+          if (!ResetEvent(event)) throw new Error(`ResetEvent 失败 (${GetLastError()})`);
+          koffi.encode(overlapped, 'OVERLAPPED', { Internal: 0, InternalHigh: 0, Offset: 0, OffsetHigh: 0, hEvent: event });
+        },
         readFile: () => {
           const got = [0];
-          if (ReadFile(handle, buffer, buffer.length, got, overlapped)) return got[0];
-          return Number(GetLastError()) === ERROR_IO_PENDING ? 'pending' : null;
+          if (ReadFile(handle, nativeBuffer, Math.min(buffer.length, READ_BUFFER_SIZE), got, overlapped)) return got[0];
+          const error = Number(GetLastError());
+          if (error === ERROR_IO_PENDING) return 'pending';
+          throw new Error(`ReadFile 失败 (${error})`);
         },
         wait: () => Number(WaitForSingleObject(event, READ_WAIT_MS)) === WAIT_OBJECT_0,
         cancel: () => { CancelIoEx(handle, overlapped); },
         result: () => {
           const done = [0];
-          return GetOverlappedResult(handle, overlapped, done, true) ? done[0] : null;
+          if (GetOverlappedResult(handle, overlapped, done, true)) return done[0];
+          const error = Number(GetLastError());
+          if (error === ERROR_OPERATION_ABORTED) return null;
+          throw new Error(`GetOverlappedResult 失败 (${error})`);
         }
       });
+      if (count > 0) copyMemory(buffer, nativeBuffer, count);
+      return count;
     }
   };
-  process.on('exit', () => { try { CloseHandle(event); } catch { /* 进程正在退出 */ } });
+  process.on('exit', () => {
+    CloseHandle(event);
+    koffi.free(nativeBuffer);
+    koffi.free(overlapped);
+  });
   return api;
 }
 

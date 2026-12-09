@@ -30,4 +30,6 @@ $env:ELECTRON_BUILDER_BINARIES_MIRROR = 'https://npmmirror.com/mirrors/electron-
 
 整行无法解码时，会在 UTF-8 与 GB18030 中选能恢复最多字符的一种，只把无法解码的字节显示为 `\xNN`，可用 HEX 视图核对。单个坏字节（线路噪声、丢字节或设备输出被中断）不会再让整行中文变成 `\xNN`。接收编码只影响文本日志。运行 `npm run build` 和 `node scripts/smoke-test.js` 验证解码、拆包和混合帧。
 
+Windows 上可以用 `node scripts/verify-win32-read.js` 检查读取的字节完整性。它通过命名管道模拟设备连续输出，断言收到的字节与写入的完全一致，并验证中文行和下一次读取不会丢字节。测试不需要连接串口设备。
+
 日志按 `\n` / `\r\n` 换行；单独的 `\r` 用于覆盖尚未完成的当前行，适合显示设备进度，不会清除已经完成的日志行。

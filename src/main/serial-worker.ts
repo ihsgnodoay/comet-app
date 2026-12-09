@@ -54,8 +54,14 @@ function startPoll(fd: number): void {
   const buffer = Buffer.alloc(4096);
   pollDone = (async () => {
     while (polling && readFd === fd) {
-      let count = 0;
-      try { count = readAvailable(fd, buffer); } catch { count = 0; }
+      let count: number;
+      try {
+        count = readAvailable(fd, buffer);
+      } catch (error) {
+        polling = false;
+        send({ type: 'closed', error: error instanceof Error ? error.message : String(error) });
+        return;
+      }
       if (!polling || readFd !== fd) return;
       if (count > 0) send({ type: 'data', data: Buffer.from(buffer.subarray(0, count)) });
       else await delay(10);
