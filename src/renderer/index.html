@@ -1722,12 +1722,13 @@
 		}
 
 		.pane-sendbar .send-input {
-			height: 32px;
-			padding: 0 9px
+			min-height: 32px;
+			padding: 7px 9px
 		}
 
-		.pane-sendbar .send-input input {
-			font-size: 11.5px
+		.pane-sendbar .send-input textarea {
+			font-size: 11.5px;
+			line-height: 16px
 		}
 
 		.pane-sendbar .send-actions {
@@ -1761,11 +1762,11 @@
 		}
 
 		.send-input {
-			height: 38px;
+			min-height: 38px;
 			display: flex;
-			align-items: center;
+			align-items: flex-start;
 			gap: 10px;
-			padding: 0 11px;
+			padding: 9px 11px;
 			background: var(--bg-0);
 			border: 1px solid var(--line);
 			border-radius: 7px;
@@ -1783,19 +1784,22 @@
 			color: var(--t3)
 		}
 
-		.send-input input {
+		.send-input textarea {
 			flex: 1;
 			min-width: 0;
+			padding: 0;
 			background: none;
 			border: 0;
 			outline: none;
+			resize: none;
+			overflow-y: auto;
 			font-family: var(--log-font);
 			font-size: 12.5px;
-			min-width: 0;
+			line-height: 18px;
 			color: var(--t1)
 		}
 
-		.send-input input::placeholder {
+		.send-input textarea::placeholder {
 			color: var(--t3)
 		}
 
@@ -3084,7 +3088,7 @@ body.no-session .settings-away{display:block}
 						<svg class="i">
 							<use href="#i-terminal" />
 						</svg>
-						<input id="sendInput" placeholder="输入指令或数据，按 Enter 发送…" autocomplete="off" spellcheck="false">
+						<textarea id="sendInput" rows="1" placeholder="输入指令或数据，Enter 发送，Ctrl+Enter 换行…" autocomplete="off" spellcheck="false"></textarea>
 						<span class="kbd">Enter</span>
 					</div>
 					<div class="send-actions">

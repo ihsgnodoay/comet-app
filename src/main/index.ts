@@ -125,6 +125,7 @@ app.whenReady().then(() => {
         paneStructure: false,
         twoTabsOnePane: false,
         splitWorks: false,
+        sendBoxMultiline: false,
         menuSplitWorks: false,
         paneCloseWorks: false,
         tabCloseWorks: false
@@ -191,6 +192,23 @@ app.whenReady().then(() => {
                   pane.querySelectorAll(".pane-sendbar .qcmd").length === 3 &&
                   pane.querySelectorAll(".pane-filter").length === 3 &&
                   pane.querySelectorAll(".pane-tools .bar-right [data-act]").length === 5);
+              result.sendBoxMultiline = (() => {
+                const main = document.getElementById("sendInput");
+                const paneInput = document.querySelector("#splitWorkspace .pane-send-input");
+                if (!(main instanceof HTMLTextAreaElement) || !(paneInput instanceof HTMLTextAreaElement)) return false;
+                const press = init => paneInput.dispatchEvent(new KeyboardEvent("keydown", {
+                  key: "Enter", bubbles: true, cancelable: true, ...init
+                }));
+                paneInput.focus();
+                paneInput.value = "AT";
+                paneInput.setSelectionRange(2, 2);
+                press({ ctrlKey: true });
+                const newlineOnCtrl = paneInput.value === "AT\\n";
+                press({});
+                const noNewlineOnEnter = paneInput.value === "AT\\n";
+                paneInput.value = "";
+                return newlineOnCtrl && noNewlineOnEnter;
+              })();
               result.paneCloseWorks = (() => {
                 const close = document.querySelector("#splitWorkspace .session-pane .pane-close");
                 if (!close) return false;
@@ -225,6 +243,7 @@ app.whenReady().then(() => {
           paneStructure: boolean;
           twoTabsOnePane: boolean;
           splitWorks: boolean;
+          sendBoxMultiline: boolean;
           menuSplitWorks: boolean;
           paneCloseWorks: boolean;
           tabCloseWorks: boolean;
@@ -254,9 +273,9 @@ app.whenReady().then(() => {
         smokeErrors++;
         console.error('[smoke] 顶部会话标签 / 分栏结构检查失败');
       }
-      if (bootDone && !parsed.splitWorks) {
+      if (bootDone && (!parsed.splitWorks || !parsed.sendBoxMultiline)) {
         smokeErrors++;
-        console.error('[smoke] 会话日志分栏交互检查失败');
+        console.error('[smoke] 会话日志分栏交互 / 发送框换行检查失败');
       }
       if (bootDone && (!parsed.menuSplitWorks || !parsed.paneCloseWorks || !parsed.tabCloseWorks)) {
         smokeErrors++;

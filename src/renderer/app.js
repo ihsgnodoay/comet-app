@@ -365,7 +365,7 @@
     const sendInputWrap = document.createElement('div');
     sendInputWrap.className = 'send-input';
     sendInputWrap.innerHTML = icon('i-terminal') +
-      '<input class="pane-send-input" placeholder="输入指令或数据，按 Enter 发送…" autocomplete="off" spellcheck="false">' +
+      '<textarea class="pane-send-input" rows="1" placeholder="输入指令或数据，Enter 发送，Ctrl+Enter 换行…" autocomplete="off" spellcheck="false"></textarea>' +
       '<span class="kbd">Enter</span>';
     const sendActions = document.createElement('div');
     sendActions.className = 'send-actions';
@@ -438,9 +438,8 @@
     }
     paneViews.set(pane.id, view);
     fillPaneQuick(view);
-    view.sendInput.addEventListener('keydown', e => {
-      if (e.key === 'Enter') { e.preventDefault(); void sendFromPane(view); }
-    });
+    view.sendInput.addEventListener('keydown', e => handleSendKey(e, view.sendInput, () => void sendFromPane(view)));
+    view.sendInput.addEventListener('input', () => growSendBox(view.sendInput));
     view.sendBtn.addEventListener('click', () => void sendFromPane(view));
     view.optBtns.forEach(button => {
       button.addEventListener('click', () => {
@@ -468,6 +467,7 @@
       button.textContent = q.cmd;
       button.addEventListener('click', () => {
         view.sendInput.value = q.cmd;
+        growSendBox(view.sendInput);
         view.sendInput.focus();
       });
       view.quickHost.appendChild(button);
@@ -495,6 +495,7 @@
     const res = await comet.send({ sessionId: view.sessionId, text: raw, hex: o.hex, crlf: o.crlf, echo: o.echo });
     if (!res.ok) { toast('发送失败：' + res.error); return; }
     view.sendInput.value = '';
+    growSendBox(view.sendInput);
   }
 
   function updatePaneHead(pane) {
@@ -846,6 +847,7 @@
 
   function fillCmd(cmd, focus) {
     $('#sendInput').value = cmd;
+    growSendBox($('#sendInput'));
     if (focus !== false) $('#sendInput').focus();
   }
 
@@ -1130,6 +1132,29 @@
   }
 
   /* ---------------- 发送 ---------------- */
+  const SEND_BOX_MAX_H = 120;
+
+  function growSendBox(el) {
+    el.style.height = 'auto';
+    const h = el.scrollHeight;
+    if (!h) { el.style.height = ''; return; }
+    el.style.height = Math.min(h, SEND_BOX_MAX_H) + 'px';
+  }
+
+  function handleSendKey(e, el, submit) {
+    if (e.isComposing || e.keyCode === 229) return;
+    if (e.key !== 'Enter') return;
+    if (e.ctrlKey || e.metaKey) {
+      e.preventDefault();
+      el.setRangeText('\n', el.selectionStart, el.selectionEnd, 'end');
+      growSendBox(el);
+      return;
+    }
+    if (e.shiftKey || e.altKey) return;
+    e.preventDefault();
+    submit();
+  }
+
   async function send() {
     const input = $('#sendInput');
     const raw = input.value.trim();
@@ -1143,6 +1168,7 @@
     const res = await comet.send({ sessionId, text: raw, hex: opts.hex, crlf: opts.crlf, echo: opts.echo });
     if (!res.ok) { toast('发送失败：' + res.error); return; }
     input.value = '';
+    growSendBox(input);
   }
 
   /* ---------------- 主题 / 字体 ---------------- */
@@ -1701,7 +1727,8 @@
 
     // 发送 / 日志工具
     $('#sendBtn').addEventListener('click', send);
-    $('#sendInput').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    $('#sendInput').addEventListener('keydown', e => handleSendKey(e, $('#sendInput'), send));
+    $('#sendInput').addEventListener('input', () => growSendBox($('#sendInput')));
     $('#simBtn').addEventListener('click', async () => {
       if (!ownsConnection()) { toast('此会话未连接串口'); return; }
       // 合法的 F200 状态帧：AA 55 | 03 | 10 | 2C 01 7F 3C | CRC(FA)
