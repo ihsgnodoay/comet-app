@@ -1556,6 +1556,11 @@
 			color: var(--t1)
 		}
 
+		.ln[data-dir="rx"] .msg,
+		.ln[data-dir="tx"] .msg {
+			color: var(--log, var(--t1))
+		}
+
 		.ln[data-dir="sys"] .msg {
 			color: var(--t2)
 		}
@@ -1577,7 +1582,7 @@
 		}
 
 		body[data-theme="homebrew"] .ln .msg {
-			color: #00B400
+			color: var(--log)
 		}
 
 		body[data-theme="homebrew"] :is(.chip.on, .opt.on, .tg.on) {

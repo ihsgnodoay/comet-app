@@ -1183,14 +1183,16 @@
       '--line': 'rgba(130, 190, 150, .12)', '--line-2': 'rgba(150, 220, 170, .24)',
       '--t1': '#E4F2E8', '--t2': '#8EAA98', '--t3': '#5C7364',
       '--acc': '#3DDC84', '--acc-2': '#6EE7A4', '--acc-soft': 'rgba(61, 220, 132, .16)',
-      '--ok': '#3DDC84', '--warn': '#E6C36A', '--err': '#F07178', '--rx': '#7DFFC3', '--tx': '#79D0E0', '--sys': '#7AA2FF'
+      '--ok': '#3DDC84', '--warn': '#E6C36A', '--err': '#F07178', '--rx': '#7DFFC3', '--tx': '#79D0E0', '--sys': '#7AA2FF',
+      '--log': '#00B400'
     } },
     { id: 'comet-light', name: 'Comet Light', sub: '浅色 · 冷蓝', tone: 'light', v: { '--bg-0': '#F2F5FB', '--bg-1': '#FFFFFF', '--bg-2': '#F6F8FD', '--bg-3': '#EAEFF8', '--line': 'rgba(30,55,100,.10)', '--line-2': 'rgba(30,55,100,.19)', '--t1': '#1B2437', '--t2': '#5A6580', '--t3': '#8791A6', '--acc': '#2F7CF6', '--acc-2': '#1F65DE', '--acc-soft': 'rgba(47,124,246,.10)', '--ok': '#1A9E5C', '--warn': '#B8860B', '--err': '#D9453F', '--rx': '#0A7286', '--tx': '#6F5BD0', '--sys': '#78839A' } },
     { id: 'paper', name: 'Paper', sub: '浅色 · 米白', tone: 'light', v: { '--bg-0': '#F7F4EC', '--bg-1': '#FFFDF8', '--bg-2': '#F3EEE3', '--bg-3': '#E9E2D3', '--line': 'rgba(90,70,40,.12)', '--line-2': 'rgba(90,70,40,.22)', '--t1': '#2B2418', '--t2': '#6B5F4C', '--t3': '#A09580', '--acc': '#B4622A', '--acc-2': '#8F4A1D', '--acc-soft': 'rgba(180,98,42,.11)', '--ok': '#3E8E5A', '--warn': '#A9761B', '--err': '#C24B3E', '--rx': '#236970', '--tx': '#74519B', '--sys': '#8A7E6B' } },
     { id: 'neon', name: 'Neon', sub: '深色 · 霓虹', tone: 'dark', v: { '--bg-0': '#05060A', '--bg-1': '#090B12', '--bg-2': '#0F121C', '--bg-3': '#161A28', '--line': 'rgba(255,120,180,.10)', '--line-2': 'rgba(255,120,180,.20)', '--t1': '#D8DDF0', '--t2': '#8B93B0', '--t3': '#5B6280', '--acc': '#FF4D8D', '--acc-2': '#FF7AAB', '--acc-soft': 'rgba(255,77,141,.14)', '--ok': '#2EE6A8', '--warn': '#FFD166', '--err': '#FF5470', '--rx': '#56E8FF', '--tx': '#C08BFF', '--sys': '#7A82A0' } },
     { id: 'orchid', name: 'Orchid', sub: '深色 · 紫罗兰', tone: 'dark', v: { '--bg-0': '#100D14', '--bg-1': '#18141F', '--bg-2': '#241E2B', '--bg-3': '#312B3B', '--line': 'rgba(203,193,216,.10)', '--line-2': 'rgba(203,193,216,.20)', '--t1': '#E5DDED', '--t2': '#9C94A6', '--t3': '#746D7D', '--acc': '#8151B8', '--acc-2': '#9768CC', '--acc-soft': 'rgba(129,81,184,.15)', '--ok': '#53AD83', '--warn': '#EBAC2F', '--err': '#D64D56', '--rx': '#5ACAD6', '--tx': '#E09655', '--sys': '#908A99' } },
     { id: 'tide', name: 'Tide', sub: '深色 · 深海青', tone: 'dark', v: { '--bg-0': '#0B0F12', '--bg-1': '#12191C', '--bg-2': '#1C2429', '--bg-3': '#283338', '--line': 'rgba(196,214,218,.10)', '--line-2': 'rgba(196,214,218,.20)', '--t1': '#DAEAED', '--t2': '#92A2A6', '--t3': '#6B797D', '--acc': '#337F87', '--acc-2': '#53A4AD', '--acc-soft': 'rgba(51,127,135,.16)', '--ok': '#4F9E81', '--warn': '#EBA42A', '--err': '#D65A51', '--rx': '#64D1B0', '--tx': '#DBA660', '--sys': '#8E999E' } },
-    { id: 'sakura', name: 'Sakura', sub: '浅色 · 樱粉', tone: 'light', v: { '--bg-0': '#FCF2F5', '--bg-1': '#FFFAFB', '--bg-2': '#F7E6EA', '--bg-3': '#EDD5DB', '--line': 'rgba(90,50,65,.10)', '--line-2': 'rgba(90,50,65,.20)', '--t1': '#292123', '--t2': '#5C4F54', '--t3': '#807177', '--acc': '#A3415A', '--acc-2': '#852D43', '--acc-soft': 'rgba(163,65,90,.10)', '--ok': '#276149', '--warn': '#8A570B', '--err': '#731D24', '--rx': '#1D5661', '--tx': '#573F73', '--sys': '#756C70' } }
+    { id: 'sakura', name: 'Sakura', sub: '浅色 · 樱粉', tone: 'light', v: { '--bg-0': '#FCF2F5', '--bg-1': '#FFFAFB', '--bg-2': '#F7E6EA', '--bg-3': '#EDD5DB', '--line': 'rgba(90,50,65,.10)', '--line-2': 'rgba(90,50,65,.20)', '--t1': '#292123', '--t2': '#5C4F54', '--t3': '#807177', '--acc': '#A3415A', '--acc-2': '#852D43', '--acc-soft': 'rgba(163,65,90,.10)', '--ok': '#276149', '--warn': '#8A570B', '--err': '#731D24', '--rx': '#1D5661', '--tx': '#573F73', '--sys': '#756C70' } },
+    { id: 'phosphor', name: 'Phosphor', sub: '深色 · 黑底绿字', tone: 'dark', v: { '--bg-0': '#050706', '--bg-1': '#0B0F0C', '--bg-2': '#131A16', '--bg-3': '#1B2520', '--line': 'rgba(160,190,170,.10)', '--line-2': 'rgba(160,190,170,.20)', '--t1': '#D5DDD7', '--t2': '#8B998F', '--t3': '#5F6D63', '--acc': '#0E7A3E', '--acc-2': '#15914B', '--acc-soft': 'rgba(14,122,62,.16)', '--ok': '#3DDC84', '--warn': '#E6B85C', '--err': '#E06A5E', '--rx': '#5ACAD6', '--tx': '#D9A441', '--sys': '#7E8B81', '--log': '#00B400' } }
   ];
   const FONTS = [
     { id: 'jetbrains', name: 'JetBrains Mono', stack: "'JetBrains Mono','Cascadia Code',Consolas,monospace" },
@@ -1200,11 +1202,13 @@
     { id: 'fira', name: 'Fira Code', stack: "'Fira Code',Consolas,monospace" }
   ];
 
+  const themeVars = new Set();
   function applyTheme(id, save) {
     const t = THEMES.find(x => x.id === id) || THEMES[0];
     const root = document.documentElement;
     root.classList.add('theme-applying');
-    Object.keys(t.v).forEach(k => root.style.setProperty(k, t.v[k]));
+    themeVars.forEach(k => { if (!(k in t.v)) root.style.removeProperty(k); });
+    Object.keys(t.v).forEach(k => { root.style.setProperty(k, t.v[k]); themeVars.add(k); });
     document.body.dataset.theme = t.id;
     document.body.dataset.tone = t.tone;
     $$('.theme-item').forEach(el => el.classList.toggle('active', el.dataset.themeId === t.id));
