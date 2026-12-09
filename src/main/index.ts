@@ -123,6 +123,7 @@ app.whenReady().then(() => {
         navToggleWorks: false,
         topTabs: false,
         paneStructure: false,
+        themeCountWorks: false,
         twoTabsOnePane: false,
         splitWorks: false,
         sendBoxMultiline: false,
@@ -149,6 +150,8 @@ app.whenReady().then(() => {
               })(),
               settingsBtn: !!document.getElementById("openSettings"),
               topTabs: !!document.querySelector(".titlebar #tabs") && !!document.getElementById("tabAdd"),
+              themeCountWorks: document.getElementById("themeCount").textContent ===
+                String(document.querySelectorAll(".theme-item").length),
               paneStructure: (() => {
                 const panes = document.querySelectorAll("#splitWorkspace .session-pane");
                 return panes.length === 1 &&
@@ -241,6 +244,7 @@ app.whenReady().then(() => {
           navToggleWorks: boolean;
           topTabs: boolean;
           paneStructure: boolean;
+          themeCountWorks: boolean;
           twoTabsOnePane: boolean;
           splitWorks: boolean;
           sendBoxMultiline: boolean;
@@ -269,9 +273,9 @@ app.whenReady().then(() => {
         smokeErrors++;
         console.error('[smoke] 新建会话状态 / 连接按钮 / 侧边栏切换检查失败');
       }
-      if (bootDone && (!parsed.topTabs || !parsed.paneStructure || !parsed.twoTabsOnePane)) {
+      if (bootDone && (!parsed.topTabs || !parsed.paneStructure || !parsed.themeCountWorks || !parsed.twoTabsOnePane)) {
         smokeErrors++;
-        console.error('[smoke] 顶部会话标签 / 分栏结构检查失败');
+        console.error('[smoke] 顶部会话标签 / 分栏结构 / 主题计数检查失败');
       }
       if (bootDone && (!parsed.splitWorks || !parsed.sendBoxMultiline)) {
         smokeErrors++;
