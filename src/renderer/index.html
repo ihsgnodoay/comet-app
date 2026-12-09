@@ -1997,6 +1997,21 @@
 			color: var(--t1)
 		}
 
+		/* XAIAI：冷灰中性色为底，钢蓝只用于可点击元素，串口数据固定 180 绿 */
+		body[data-theme="xaiai"] :is(.primary-btn:not(.connected), .send-btn, .opt.on .tick) {
+			color: var(--bg-0)
+		}
+
+		body[data-theme="xaiai"] :is(.dev.active .dev-tag, .tab-add:hover, .tg.on, .chip.on, .opt.on, .qcmd:hover, .send-input:focus-within) {
+			border-color: color-mix(in srgb, var(--acc) 42%, transparent)
+		}
+
+		body[data-theme="xaiai"] .insp-tabs button.on {
+			background: var(--bg-3);
+			color: var(--t1);
+			box-shadow: 0 1px 2px rgba(0, 0, 0, .35), inset 0 0 0 1px var(--line-2)
+		}
+
 		body[data-tone="light"] .insp-tabs {
 			background: rgba(16, 28, 52, .06);
 			border-color: rgba(20, 40, 80, .08);
