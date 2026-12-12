@@ -33,9 +33,8 @@
   let ports = [];
   let devices = [];
   let quickCmds = [];
-  let simTimer = null;
   let filters = { rx: true, tx: true, sys: true, warn: true, err: true };
-  let opts = { hex: false, crlf: true, timer: false, echo: false };
+  let opts = { hex: false, crlf: true, echo: false };
   let autoScroll = true, showTs = true;
   let rxBytes = 0, txBytes = 0;
   let lastStats = null;
@@ -68,6 +67,20 @@
   const PAINT_LINES = 400;
   const lineQueues = new Map();
   let paintQueued = false;
+
+  async function exportSessionLog(targetSessionId) {
+    if (!targetSessionId) { toast('先打开一个会话'); return; }
+    try {
+      const lines = await comet.getSessionLog(targetSessionId);
+      if (!lines.length) { toast('暂无日志可导出'); return; }
+      const text = lines.map(line => `${line.ts} ${LINE_LABEL[line.dir] || 'SYS'} ${line.text}`).join('\n');
+      const name = 'comet-' + new Date().toISOString().slice(0, 10) + '.log';
+      const result = await comet.exportLog(text, name);
+      toast(result.ok ? '已导出 ' + result.path : (result.canceled ? '已取消导出' : '导出失败：' + result.error));
+    } catch (error) {
+      toast('导出失败：' + (error?.message || String(error)));
+    }
+  }
 
   function lineHidden(dir, set = filters) {
     const key = (dir === 'warn' || dir === 'err') ? 'sys' : dir;
@@ -378,17 +391,13 @@
       button.innerHTML = '<span class="tick">' + icon('i-check') + '</span>' + label;
       return button;
     };
-    const sendOptsInit = { ...opts };
     const optBtns = [
       makeOpt('hex', 'HEX 发送'),
       makeOpt('crlf', '追加 CRLF'),
       makeOpt('timer', '定时 1000ms'),
       makeOpt('echo', '本地回显')
     ];
-    optBtns.forEach(button => {
-      button.classList.toggle('on', !!sendOptsInit[button.dataset.opt]);
-      sendMeta.appendChild(button);
-    });
+    sendMeta.append(...optBtns);
     const sep = document.createElement('div');
     sep.className = 'sep';
     const qLabel = document.createElement('span');
@@ -414,10 +423,11 @@
       sendbar,
       sendInput: sendInputWrap.querySelector('.pane-send-input'),
       sendBtn,
-      sendOpts: sendOptsInit,
+      sendOpts: { ...(base?.sendOpts || opts) },
       optBtns,
       quickHost,
       timer: null,
+      timerSending: false,
       sessionId: pane.sessionId,
       filters: { ...(base?.filters || filters) },
       hexOn: base?.hexOn ?? hexView,
@@ -432,11 +442,8 @@
       port: head.querySelector('.pane-port'),
       close: head.querySelector('.pane-close')
     };
-    if (base?.sendOpts) {
-      view.sendOpts = { ...base.sendOpts };
-      view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
-    }
     paneViews.set(pane.id, view);
+    syncSendOptions(view);
     fillPaneQuick(view);
     view.sendInput.addEventListener('keydown', e => handleSendKey(e, view.sendInput, () => void sendFromPane(view)));
     view.sendInput.addEventListener('input', () => growSendBox(view.sendInput));
@@ -444,15 +451,9 @@
     view.optBtns.forEach(button => {
       button.addEventListener('click', () => {
         const key = button.dataset.opt;
+        if (key === 'timer') return togglePaneTimer(view, view.sendInput);
         view.sendOpts[key] = !view.sendOpts[key];
         button.classList.toggle('on', view.sendOpts[key]);
-        if (key === 'timer') {
-          clearInterval(view.timer);
-          view.timer = null;
-          if (view.sendOpts.timer) {
-            view.timer = setInterval(() => void sendFromPane(view), settings?.timerIntervalMs || 1000);
-          }
-        }
       });
     });
     return view;
@@ -474,25 +475,70 @@
     });
   }
 
+  function syncSendOptions(view) {
+    const sync = button => {
+      const key = button.dataset.opt;
+      button.classList.toggle('on', key === 'timer' ? view.timer !== null : !!view.sendOpts[key]);
+    };
+    view.optBtns.forEach(sync);
+    if (!lastMulti) $$('.sendbar .opt').forEach(sync);
+  }
+
   function resetPaneTimer(view) {
-    if (!view) return;
+    if (view.timer === null) return;
     clearInterval(view.timer);
     view.timer = null;
-    view.sendOpts.timer = false;
-    view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
+    syncSendOptions(view);
+  }
+
+  function buildSendPayload(targetSessionId, value, { hex, crlf, echo }) {
+    const text = value.trim();
+    if (hex && !comet.isValidHex(text)) {
+      toast('HEX 格式错误，请输入完整的十六进制字节，例如 AA 55 或 0xAA,0x55');
+      return;
+    }
+    if (!text) { toast('先写点东西再发送吧'); return; }
+    if (!targetSessionId) { toast('先打开一个会话'); return; }
+    if (!isSessionConnected(targetSessionId)) { toast('此会话未连接串口'); return; }
+    return Object.freeze({ sessionId: targetSessionId, text, hex, crlf, echo });
+  }
+
+  function togglePaneTimer(view, input) {
+    if (!view || sessionDraft) { toast('先打开一个会话'); return; }
+    if (view.timer !== null) {
+      resetPaneTimer(view);
+      if (!lastMulti) toast('定时发送：关');
+      return;
+    }
+    const payload = buildSendPayload(view.sessionId, input.value, view.sendOpts);
+    if (!payload) return;
+    const timer = setInterval(async () => {
+      if (view.timer !== timer || view.timerSending) return;
+      if (view.sessionId !== payload.sessionId || !isSessionConnected(payload.sessionId)) {
+        resetPaneTimer(view);
+        return;
+      }
+      view.timerSending = true;
+      try {
+        const res = await comet.send(payload);
+        if (!res.ok) throw new Error(res.error);
+      } catch (err) {
+        if (view.timer !== timer) return;
+        resetPaneTimer(view);
+        toast('发送失败：' + err.message);
+      } finally {
+        view.timerSending = false;
+      }
+    }, settings?.timerIntervalMs || 1000);
+    view.timer = timer;
+    syncSendOptions(view);
+    if (!lastMulti) toast('定时发送：开');
   }
 
   async function sendFromPane(view) {
-    const raw = view.sendInput.value.trim();
-    if (!raw) { toast('先写点东西再发送吧'); return; }
-    if (!view.sessionId) { toast('先打开一个会话'); return; }
-    if (!isSessionConnected(view.sessionId)) { toast('此会话未连接串口'); return; }
-    const o = view.sendOpts;
-    if (o.hex) {
-      const cleaned = raw.replace(/0x/gi, '').replace(/[^0-9a-f]/gi, '');
-      if (!cleaned || cleaned.length % 2 !== 0) { toast('HEX 模式需要偶数个十六进制字符'); return; }
-    }
-    const res = await comet.send({ sessionId: view.sessionId, text: raw, hex: o.hex, crlf: o.crlf, echo: o.echo });
+    const payload = buildSendPayload(view.sessionId, view.sendInput.value, view.sendOpts);
+    if (!payload) return;
+    const res = await comet.send(payload);
     if (!res.ok) { toast('发送失败：' + res.error); return; }
     view.sendInput.value = '';
     growSendBox(view.sendInput);
@@ -503,6 +549,7 @@
     if (!view) return;
     const meta = pane.sessionId ? sessionMeta.get(pane.sessionId) : null;
     const status = pane.sessionId ? connections.get(pane.sessionId) : null;
+    if (view.sessionId !== pane.sessionId || !status?.connected) resetPaneTimer(view);
     view.sessionId = pane.sessionId;
     view.dot.classList.toggle('ok', !!status?.connected);
     view.name.textContent = meta?.name || (pane.sessionId ? '会话' : '无会话');
@@ -527,23 +574,11 @@
     if (!paneById(focusedPaneId)) focusedPaneId = paneList()[0]?.id || null;
     const workspace = $('#splitWorkspace');
     workspace.replaceChildren();
-    const multi = paneList().length > 1;
+    const panes = paneList();
+    const multi = panes.length > 1;
     workspace.classList.toggle('split-multi', multi);
     document.body.classList.toggle('split-mode', multi);
-    if (multi && !lastMulti) {
-      clearInterval(simTimer);
-      simTimer = null;
-      opts.timer = false;
-      $$('.sendbar .opt').forEach(button => button.classList.toggle('on', !!opts[button.dataset.opt]));
-    }
-    if (!multi && lastMulti) {
-      for (const view of paneViews.values()) {
-        clearInterval(view.timer);
-        view.timer = null;
-        view.sendOpts.timer = false;
-        view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
-      }
-    }
+    if (panes.length !== paneViews.size) paneViews.forEach(resetPaneTimer);
     lastMulti = multi;
     const append = (node, host) => {
       if (node.type === 'split') {
@@ -568,15 +603,15 @@
         opts = { ...opts, ...view.sendOpts };
         $$('.chip[data-filter]').forEach(chip => chip.classList.toggle('on', !!filters[chip.dataset.filter]));
         $$('#viewSeg button').forEach(btn => btn.classList.toggle('on', (btn.dataset.view === 'hex') === hexView));
-        $$('.sendbar .opt').forEach(button => button.classList.toggle('on', !!opts[button.dataset.opt]));
+        syncSendOptions(view);
         $('#tsChip').classList.toggle('on', showTs);
         $('#scrollChip').classList.toggle('on', autoScroll);
       }
     }
-    const alive = new Set(paneList().map(pane => pane.id));
+    const alive = new Set(panes.map(pane => pane.id));
     for (const [id, view] of paneViews) {
       if (!alive.has(id)) {
-        clearInterval(view.timer);
+        resetPaneTimer(view);
         view.root.remove();
         paneViews.delete(id);
         lineQueues.delete(id);
@@ -661,7 +696,6 @@
         ? previousSessionId
         : sessionOrder.find(sid => sid !== id && !paneOfSession(sid)) || null;
       if (fallback) source.sessionId = fallback;
-      if (fallback) resetPaneTimer(paneViews.get(source.id));
     }
     const horizontal = direction === 'left' || direction === 'right';
     const before = direction === 'left' || direction === 'up';
@@ -706,13 +740,6 @@
     hexCache.delete(id);
     for (const pane of paneList()) {
       if (pane.sessionId !== id) continue;
-      const view = paneViews.get(pane.id);
-      if (view) {
-        clearInterval(view.timer);
-        view.timer = null;
-        view.sendOpts.timer = false;
-        view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
-      }
       pane.sessionId = null;
     }
   }
@@ -1094,14 +1121,11 @@
   /** 连接：没有会话时先建一个（并切回日志视图），连上后把它绑定到设备栏 */
   async function changeConnection() {
     if (ownsConnection()) {
+      panesShowing(sessionId).forEach(resetPaneTimer);
       const s = await comet.disconnect(sessionId);
       applyStatus(s);
       if (s.error) toast('断开失败：' + s.error);
       return;
-    }
-    if (opts.hex) {
-      const t = $('#sendInput').value.trim();
-      if (t && !/^[0-9a-fA-F\s,]+$/.test(t)) { toast('HEX 发送已开启，输入框内容不是十六进制'); }
     }
     const cfg = readConfig();
     const name = typedName();
@@ -1157,15 +1181,9 @@
 
   async function send() {
     const input = $('#sendInput');
-    const raw = input.value.trim();
-    if (!raw) { toast('先写点东西再发送吧'); return; }
-    if (!sessionId) { toast('先打开一个会话'); return; }
-    if (!ownsConnection()) { toast('此会话未连接串口'); return; }
-    if (opts.hex) {
-      const cleaned = raw.replace(/0x/gi, '').replace(/[^0-9a-f]/gi, '');
-      if (!cleaned || cleaned.length % 2 !== 0) { toast('HEX 模式需要偶数个十六进制字符'); return; }
-    }
-    const res = await comet.send({ sessionId, text: raw, hex: opts.hex, crlf: opts.crlf, echo: opts.echo });
+    const payload = buildSendPayload(sessionId, input.value, opts);
+    if (!payload) return;
+    const res = await comet.send(payload);
     if (!res.ok) { toast('发送失败：' + res.error); return; }
     input.value = '';
     growSendBox(input);
@@ -1304,12 +1322,7 @@
   /** 显示新建会话表单；已打开的其他会话保留，可随时切回。 */
   function enterEmpty(device) {
     sessionDraft = true;
-    for (const view of paneViews.values()) {
-      clearInterval(view.timer);
-      view.timer = null;
-      view.sendOpts.timer = false;
-      view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
-    }
+    paneViews.forEach(resetPaneTimer);
     setNav(true, true);
     sessionId = null;
     syncConnectionControls();
@@ -1379,10 +1392,7 @@
       pane = makePane(id);
       layout = pane;
     } else {
-      if (pane.sessionId !== id) {
-        lineQueues.delete(pane.id);
-        resetPaneTimer(paneViews.get(pane.id));
-      }
+      if (pane.sessionId !== id) lineQueues.delete(pane.id);
       pane.sessionId = id;
     }
     focusedPaneId = pane.id;
@@ -1442,6 +1452,7 @@
   async function closeTab(target, silent) {
     const id = typeof target === 'string' ? target : target?.dataset.session;
     if (!id) return false;
+    panesShowing(id).forEach(resetPaneTimer);
     try {
       await comet.closeSession(id);
     } catch (err) {
@@ -1666,11 +1677,7 @@
           return;
         }
         if (act === 'export') {
-          const text = Array.from(view.log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n');
-          const name = 'comet-' + new Date().toISOString().slice(0, 10) + '.log';
-          const r = await comet.exportLog(text, name);
-          toast(r.ok ? '已导出 ' + r.path : (r.canceled ? '已取消导出' : '导出失败：' + r.error));
-          return;
+          return exportSessionLog(view.sessionId);
         }
         if (act === 'clear') {
           await comet.clearSession(view.sessionId);
@@ -1719,17 +1726,13 @@
       toast(autoScroll ? '自动滚动：开' : '自动滚动：关');
     });
     $$('.sendbar .opt').forEach(o => o.addEventListener('click', () => {
-      o.classList.toggle('on');
       const key = o.dataset.opt;
+      if (key === 'timer') return togglePaneTimer(paneViews.get(focusedPaneId), $('#sendInput'));
+      o.classList.toggle('on');
       opts[key] = o.classList.contains('on');
       for (const view of paneViews.values()) {
         view.sendOpts[key] = opts[key];
-        view.optBtns.forEach(button => button.classList.toggle('on', !!view.sendOpts[button.dataset.opt]));
-      }
-      if (key === 'timer') {
-        clearInterval(simTimer);
-        if (opts.timer) simTimer = setInterval(() => send(), settings?.timerIntervalMs || 1000);
-        toast(opts.timer ? '定时发送：开' : '定时发送：关');
+        syncSendOptions(view);
       }
       persist({ sendOpts: { ...opts } });
     }));
@@ -1758,13 +1761,7 @@
       await comet.copyText(text);
       toast('日志已复制');
     });
-    $('#exportBtn').addEventListener('click', async () => {
-      const pane = paneViews.get(focusedPane()?.id);
-      const text = pane ? Array.from(pane.log.querySelectorAll('.ln')).map(line => line.innerText.replace(/\s+/g, ' ')).join('\n') : '';
-      const name = 'comet-' + new Date().toISOString().slice(0, 10) + '.log';
-      const r = await comet.exportLog(text, name);
-      toast(r.ok ? '已导出 ' + r.path : (r.canceled ? '已取消导出' : '导出失败：' + r.error));
-    });
+    $('#exportBtn').addEventListener('click', () => exportSessionLog(focusedPane()?.sessionId));
 
     // 主题 / 字体
     $('#fontSel').addEventListener('change', e => applyFont(e.target.value, curSize, true));
@@ -1839,7 +1836,7 @@
   async function boot() {
     settings = await comet.getSettings();
     filters = { ...filters, ...(settings.filters || {}) };
-    opts = { ...opts, ...(settings.sendOpts || {}) };
+    for (const key of Object.keys(opts)) opts[key] = settings.sendOpts?.[key] ?? opts[key];
     autoScroll = settings.autoScroll;
     showTs = settings.showTs;
     devices = settings.devices || [];

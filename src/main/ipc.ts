@@ -11,6 +11,7 @@ import { FrameParser } from './FrameParser';
 import { SerialService } from './SerialService';
 import { SessionStore } from './SessionStore';
 import { SettingsStore } from './SettingsStore';
+import { normalizeHex } from '../shared/hex';
 import type {
   ConnectionStatus,
   LogLine,
@@ -85,10 +86,9 @@ function portKey(path: string): string {
 
 function encodePayload(text: string, hex: boolean, crlf: boolean): Buffer {
   if (hex) {
-    const cleaned = text.replace(/0x/gi, '').replace(/[^0-9a-f]/gi, '');
-    if (!cleaned) throw new Error('HEX 内容为空');
-    if (cleaned.length % 2 !== 0) throw new Error('HEX 数据长度必须为偶数');
-    const body = Buffer.from(cleaned, 'hex');
+    const normalized = normalizeHex(text);
+    if (normalized === null) throw new Error('HEX 格式错误，请输入完整的十六进制字节，例如 AA 55 或 0xAA,0x55');
+    const body = Buffer.from(normalized, 'hex');
     return crlf ? Buffer.concat([body, Buffer.from([0x0d, 0x0a])]) : body;
   }
   return Buffer.from(text + (crlf ? '\r\n' : ''), 'utf8');

@@ -132,9 +132,15 @@ export class SerialService extends EventEmitter {
       };
       const timer = setTimeout(() => {
         cleanup();
+        const error = new Error(`${label} 超时（${Math.round(timeoutMs / 1000)}s），驱动没有返回`);
+        const lostConnection = this.isOpen && (request.type === 'write' || request.type === 'signals');
         // 卡在 USB 驱动里的调用杀不掉，强杀会把 COM 口一起卡死。只结束还在用户态等待的进程。
         void this.stopWorker();
-        reject(new Error(`${label} 超时（${Math.round(timeoutMs / 1000)}s），驱动没有返回`));
+        if (lostConnection) {
+          this.lastError = error.message;
+          this.emit('status', this.status());
+        }
+        reject(error);
       }, timeoutMs);
       worker.on('message', onMessage);
       worker.once('exit', onExit);
@@ -194,7 +200,16 @@ export class SerialService extends EventEmitter {
       await this.closeCurrent();
       if (this.shuttingDown) throw new Error('应用正在退出');
       const worker = await this.readyWorker();
-      await this.request(worker, { type: 'open', config: cfg }, `打开 ${cfg.path}`, OPEN_TIMEOUT_MS);
+      const openingData: Buffer[] = [];
+      const bufferData = (message: SerialReply) => {
+        if (message.type === 'data' && !this.stopping) openingData.push(Buffer.from(message.data));
+      };
+      worker.on('message', bufferData);
+      try {
+        await this.request(worker, { type: 'open', config: cfg }, `打开 ${cfg.path}`, OPEN_TIMEOUT_MS);
+      } finally {
+        worker.off('message', bufferData);
+      }
       if (this.worker !== worker || this.stopping) throw new Error('串口进程已退出');
       this.cfg = cfg;
       this.openedAt = Date.now();
@@ -203,6 +218,10 @@ export class SerialService extends EventEmitter {
       this.emit('modem', this.signals);
       const status = this.status();
       this.emit('status', status);
+      for (const data of openingData) {
+        if (!this.isOpen || this.stopping) break;
+        this.emit('data', data);
+      }
       return status;
     } catch (err) {
       this.lastError = (err as Error).message;

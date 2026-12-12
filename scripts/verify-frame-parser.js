@@ -118,4 +118,22 @@ const known = Buffer.concat([
 ]);
 checkCase(known, 'known text-frame-text');
 
+const nextFrame = Buffer.from('aa550302010203040f', 'hex');
+const lastFrame = Buffer.from('aa5503030102030410', 'hex');
+for (const invalid of ['aa55030101020304', 'aa5503', 'aa5503010102030400']) {
+  const stream = Buffer.concat([Buffer.from(invalid, 'hex'), nextFrame, lastFrame]);
+  for (const chunks of splits(stream)) {
+    const { frames, text } = drive(chunks);
+    assert.deepEqual(frames.filter(frame => frame.crcOk).map(frame => frame.seq), [2, 3], invalid);
+    assert.equal(frames.filter(frame => !frame.crcOk).length, 1);
+    assert.equal(text, invalid);
+  }
+}
+const embedded = Buffer.from('aa550301aa55010206', 'hex');
+for (const chunks of splits(Buffer.concat([embedded, nextFrame]))) {
+  const { frames, text } = drive(chunks);
+  assert.deepEqual(frames.map(frame => [frame.seq, frame.crcOk]), [[1, true], [2, true]]);
+  assert.equal(text, '');
+}
+console.log('PASS: resync after lost byte or false header, preserve valid payloads and text');
 console.log('pass trials=' + trials + ' known=1 buffer-bound=80 split=every-byte');

@@ -164,6 +164,7 @@ export interface CometAPI {
   connect(config: SerialConfig, sessionId: string): Promise<ConnectionStatus>;
   disconnect(sessionId: string): Promise<ConnectionStatus>;
   getStatus(): Promise<ConnectionStatus>;
+  isValidHex(text: string): boolean;
   send(payload: SendPayload): Promise<SendResult>;
   setSignals(signals: { dtr?: boolean; rts?: boolean }, sessionId: string): Promise<ModemSignals>;
   getSettings(): Promise<Settings>;

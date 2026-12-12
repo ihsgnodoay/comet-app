@@ -117,8 +117,8 @@ export class FrameParser {
       };
       found.push(frame);
       this.emit(frame);
-      if (!crcOk) this.emitText?.(Buffer.from(raw));
-      this.start += FRAME_LEN;
+      if (crcOk) this.start += FRAME_LEN;
+      else this.consumeText(1);
     }
     this.compact();
     return found;

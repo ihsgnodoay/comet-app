@@ -5,6 +5,7 @@
  */
 import { contextBridge, ipcRenderer } from 'electron';
 import type { IpcRendererEvent } from 'electron';
+import { normalizeHex } from '../shared/hex';
 import type { CometAPI, EventChannel } from '../shared/types';
 
 const ALLOWED_EVENTS: EventChannel[] = [
@@ -23,6 +24,7 @@ const api: CometAPI = {
   connect: (config, sessionId) => ipcRenderer.invoke('serial:connect', config, sessionId),
   disconnect: sessionId => ipcRenderer.invoke('serial:disconnect', sessionId),
   getStatus: () => ipcRenderer.invoke('serial:status'),
+  isValidHex: text => normalizeHex(text) !== null,
   send: payload => ipcRenderer.invoke('serial:send', payload),
   setSignals: (signals, sessionId) => ipcRenderer.invoke('serial:signals', signals, sessionId),
   getSettings: () => ipcRenderer.invoke('settings:get'),
