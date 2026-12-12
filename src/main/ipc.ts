@@ -11,7 +11,7 @@ import { FrameParser } from './FrameParser';
 import { SerialService } from './SerialService';
 import { SessionStore } from './SessionStore';
 import { SettingsStore } from './SettingsStore';
-import { normalizeHex } from '../shared/hex';
+import { normalizeHex } from '../shared/hex.js';
 import type {
   ConnectionStatus,
   LogLine,
