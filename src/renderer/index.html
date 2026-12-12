@@ -2012,6 +2012,35 @@
 			box-shadow: 0 1px 2px rgba(0, 0, 0, .35), inset 0 0 0 1px var(--line-2)
 		}
 
+		body[data-theme="nightfall"] :is(.primary-btn:not(.connected), .send-btn, .opt.on .tick) {
+			color: #092620
+		}
+
+		body[data-theme="nightfall"] :is(.dev.active .dev-tag, .tab-add:hover, .tg.on, .chip.on, .opt.on, .qcmd:hover, .theme-item.active) {
+			border-color: color-mix(in srgb, var(--acc) 42%, transparent)
+		}
+
+		body[data-theme="nightfall"] .send-input:focus-within {
+			border-color: var(--acc)
+		}
+
+		body[data-theme="nightfall"] .insp-tabs button.on {
+			background: var(--bg-3);
+			color: var(--acc)
+		}
+
+		body[data-theme="nightfall"] .ln[data-dir="rx"] .msg {
+			color: color-mix(in srgb, var(--t1) 75%, var(--rx))
+		}
+
+		body[data-theme="nightfall"] .ln[data-dir="tx"] .msg {
+			color: color-mix(in srgb, var(--t1) 75%, var(--tx))
+		}
+
+		body[data-theme="nightfall"] .ln[data-dir="sys"] .msg {
+			color: var(--sys)
+		}
+
 		body[data-tone="light"] .insp-tabs {
 			background: rgba(16, 28, 52, .06);
 			border-color: rgba(20, 40, 80, .08);
@@ -3065,7 +3094,7 @@ body.no-session .settings-away{display:block}
 					<p class="empty-err" id="emptyErr"></p>
 				</div>
 			</div>
-			
+
 				<section class="console">
 					<div class="console-bar">
 						<div class="seg" id="viewSeg"><button class="on" data-view="text">文本</button><button
