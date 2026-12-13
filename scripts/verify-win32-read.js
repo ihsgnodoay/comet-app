@@ -71,7 +71,7 @@ async function main() {
       (async () => {
         const { payload } = workerData;
         for (let offset = 0; offset < payload.length; offset += 7) {
-          writeSync(workerData.client, payload, offset, Math.min(offset + 7, payload.length));
+          writeSync(workerData.client, payload, offset, Math.min(7, payload.length - offset));
           await delay(1);
         }
       })();
@@ -81,14 +81,14 @@ async function main() {
       writer.once('message', resolve);
       writer.once('error', reject);
     });
-    Atomics.store(barrier, 0, 1);
-    Atomics.notify(barrier, 0);
-
-    const { bytes, received } = await readUntil(fd, payload.length, 5000);
-    await new Promise((resolve, reject) => {
+    const finished = new Promise((resolve, reject) => {
       writer.once('exit', resolve);
       writer.once('error', reject);
     });
+    Atomics.store(barrier, 0, 1);
+    Atomics.notify(barrier, 0);
+
+    const [{ bytes, received }] = await Promise.all([readUntil(fd, payload.length, 5000), finished]);
     writer = undefined;
 
     assert.equal(received, payload.length, 'every byte written by the device must arrive');

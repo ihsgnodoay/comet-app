@@ -174,7 +174,12 @@ export function registerIpc(b: Backend): void {
 
   /* ---------- 串口 ---------- */
 
-  ipcMain.handle('serial:list', (): Promise<PortInfo[]> => allPorts(b));
+  let initialPorts: Promise<PortInfo[]> | undefined = allPorts(b);
+  ipcMain.handle('serial:list', () => {
+    const result = initialPorts ?? allPorts(b);
+    initialPorts = undefined;
+    return result;
+  });
 
   ipcMain.handle('serial:connect', async (_e, config: SerialConfig, sessionId: string): Promise<ConnectionStatus> => {
     if (changingConnections.has(sessionId)) return busy(sessionId);

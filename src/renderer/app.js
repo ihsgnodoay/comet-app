@@ -744,9 +744,19 @@
     }
   }
 
+  let portRequest = 0;
+  async function refreshPorts() {
+    const request = ++portRequest;
+    const list = await comet.listPorts();
+    if (request !== portRequest) return false;
+    ports = list;
+    renderPorts();
+    return true;
+  }
+
   function renderPorts() {
     const sel = $('#fPort');
-    const cur = sel.value;
+    const cur = sel.value || devices.find(device => device.id === selDeviceId)?.port;
     sel.innerHTML = '';
     const addOpt = (value, text) => {
       const o = document.createElement('option');
@@ -780,8 +790,20 @@
     updatePortInfo();
   }
 
+  function portSummary(config) {
+    if (!config.path) return '—';
+    const framing = `${config.dataBits}${config.parity[0].toUpperCase()}${config.stopBits}`;
+    return `${config.path} · ${config.baudRate} ${framing}`;
+  }
+
   function updatePortInfo() {
-    const p = ports.find(x => x.path === $('#fPort').value);
+    const config = readConfig();
+    const p = ports.find(port => port.path === config.path);
+    const saved = devices.find(device => device.port === config.path);
+    $('#setPortTag').textContent = config.path || '—';
+    $('#iPort').textContent = config.path || '—';
+    $('#iChip').textContent = saved?.chip || p?.manufacturer || '—';
+    if (!connected) $('#sbPort').textContent = portSummary(config);
     const portSec = $$('.insp-sec')[1];
     if (!portSec) return;
     const kvs = portSec.querySelectorAll('.kv .v');
@@ -888,24 +910,23 @@
     return false;
   }
 
-  /** 把一条已保存会话的串口参数填进连接设置表单 */
-  function fillConfig(d) {
+  function fillSerialFields(config) {
     const sels = $$('.settings-body .sel select');
+    setSelect($('#fBaud'), config.baudRate);
+    setSelect($('#fReceiveEncoding'), config.receiveEncoding ?? 'auto');
+    setSelect(sels[2], config.dataBits ?? 8);
+    setSelect(sels[3], config.stopBits ?? 1);
+    const parity = config.parity || 'none';
+    setSelect(sels[4], parity[0].toUpperCase() + parity.slice(1).toLowerCase());
+    setSelect(sels[5], config.flowControl === 'rtscts' ? 'RTS/CTS' : config.flowControl === 'xonxoff' ? 'XON/XOFF' : 'None');
+    $('.tg[data-tg="DTR"]').classList.toggle('on', config.dtr ?? true);
+    $('.tg[data-tg="RTS"]').classList.toggle('on', config.rts ?? false);
+  }
+
+  function fillConfig(d) {
     if ($('#fName')) $('#fName').value = d.name || '';
     setSelect($('#fPort'), d.port);
-    setSelect($('#fBaud'), d.baudRate);
-    setSelect($('#fReceiveEncoding'), d.receiveEncoding ?? 'auto');
-    setSelect(sels[2], d.dataBits ?? 8);
-    setSelect(sels[3], d.stopBits ?? 1);
-    setSelect(sels[4], d.parity || 'None');
-    setSelect(sels[5], d.flowControl === 'rtscts' ? 'RTS/CTS' : d.flowControl === 'xonxoff' ? 'XON/XOFF' : 'None');
-    $('.tg[data-tg="DTR"]').classList.toggle('on', d.dtr ?? true);
-    $('.tg[data-tg="RTS"]').classList.toggle('on', d.rts ?? false);
-    $('#setPortTag').textContent = d.port;
-    $('#iChip').textContent = d.chip;
-    $('#iPort').textContent = d.port;
-    const framing = (d.dataBits ?? 8) + (d.parity || 'None')[0].toUpperCase() + (d.stopBits ?? 1);
-    if (!connected) $('#sbPort').textContent = d.port + ' · ' + d.baudRate + ' ' + framing;
+    fillSerialFields(d);
     updatePortInfo();
   }
 
@@ -1050,9 +1071,7 @@
     $('#sbState').title = connected
       ? Array.from(connections.values(), status => status.config?.path).filter(Boolean).join(', ')
       : '串口未连接';
-    if (statusToShow?.config) {
-      $('#sbPort').textContent = statusToShow.config.path + ' · ' + statusToShow.config.baudRate + ' 8N1';
-    }
+    $('#sbPort').textContent = portSummary(statusToShow?.config || readConfig());
     // 空状态看不到日志里的 cursorHint，连接失败原因直接显示在居中卡片里
     const err = $('#emptyErr');
     if (err) {
@@ -1259,7 +1278,7 @@
       b.className = 'theme-item';
       b.dataset.themeId = t.id;
       b.title = t.name;
-      b.innerHTML = '<img class="theme-thumb" src="data:image/svg+xml,' + encodeURIComponent(thumbSVG(t)) + '" alt="' + t.name + ' 主题预览" width="72" height="52">' +
+      b.innerHTML = '<img class="theme-thumb" loading="lazy" decoding="async" src="data:image/svg+xml,' + encodeURIComponent(thumbSVG(t)) + '" alt="' + t.name + ' 主题预览" width="72" height="52">' +
         '<span class="theme-meta"><span class="theme-name">' + t.name + '</span><span class="theme-sub">' + t.sub + '</span></span>' +
         '<span class="theme-check">' + icon('i-check') + '</span>';
       b.addEventListener('click', () => { applyTheme(t.id, true); toast('主题：' + t.name); });
@@ -1536,10 +1555,9 @@
     $('#addBtn').addEventListener('click', startNewSession);
     const secLabel = $$('.sec-label')[0];
     if (secLabel && secLabel.firstElementChild) secLabel.firstElementChild.textContent = '已保存会话';
+    $('.settings-body').addEventListener('change', updatePortInfo);
     $('#refreshBtn').addEventListener('click', async () => {
-      ports = await comet.listPorts();
-      renderPorts();
-      toast('端口已刷新 · 发现 ' + ports.length + ' 个');
+      if (await refreshPorts()) toast('端口已刷新 · 发现 ' + ports.length + ' 个');
     });
     const saveDev = $('#saveDevBtn');
     if (saveDev) saveDev.addEventListener('click', () => {
@@ -1829,7 +1847,11 @@
       if (panesShowing(d.sessionId).length) renderHex(d.rows, d.sessionId);
     });
     comet.on('serial:status', s => applyStatus(s));
-    comet.on('serial:ports', list => { ports = list; renderPorts(); });
+    comet.on('serial:ports', list => {
+      portRequest++;
+      ports = list;
+      renderPorts();
+    });
     comet.on('serial:error', msg => toast('串口错误：' + msg));
   }
 
@@ -1844,6 +1866,7 @@
     quickCmds = settings.quickCommands || [];
 
     // 从配置还原 UI 状态
+    renderThemes();
     applyTheme(settings.theme, false);
     applyFont(settings.font, settings.fontSize, false);
     setFontFold(settings.fontCollapsed, false);
@@ -1854,9 +1877,7 @@
     $('#scrollChip').classList.toggle('on', autoScroll);
     $$('.chip[data-filter]').forEach(c => c.classList.toggle('on', !!filters[c.dataset.filter]));
     $$('.sendbar .opt').forEach(o => o.classList.toggle('on', !!opts[o.dataset.opt]));
-    const baudSel = $$('.settings-body .sel select')[1];
-    if (baudSel) baudSel.value = String(settings.serial.baudRate);
-    setSelect($('#fReceiveEncoding'), settings.serial.receiveEncoding ?? 'auto');
+    fillSerialFields(settings.serial);
 
     // 清掉原型里的静态演示数据，界面从真实后端的干净状态开始
     renderLayout();
@@ -1872,29 +1893,13 @@
     if ($('.fc-foot')) $('.fc-foot').textContent = '—';
     if ($('.fc-ok')) { $('.fc-ok').textContent = '—'; $('.fc-ok').style.color = 'var(--t3)'; }
 
-    renderThemes();
     renderDevices();
     renderQuick();
     bindUI();
     subscribe();
-
-    ports = await comet.listPorts();
-    // 不再用枚举到的端口自动生成「设备」：设备栏 = 用户真实连过的会话，由 bindDeviceToTab 写入
-    renderPorts();
-    if (settings.serial && ports.some(p => p.path === settings.serial.path)) {
-      const sels = $$('.settings-body .sel select');
-      setSelect($('#fBaud'), settings.serial.baudRate);
-      const sp = settings.serial.parity;
-      setSelect(sels[4], sp === 'even' ? 'Even' : sp === 'odd' ? 'Odd' : 'None');
-      const saved = devices.find(d => d.port === settings.serial.path);
-      if (saved) { $('#iChip').textContent = saved.chip; $('#sbPort').textContent = saved.port + ' · ' + saved.baudRate + ' 8N1'; }
-    }
-
-    // 启动 = 零会话：不造默认标签、不自动连接。主窗口只显示连接设置，已保存的会话留在左侧设备栏。
-    sessionId = null;
     enterEmpty();
 
-    applyStatus(await comet.getStatus());
+    await Promise.all([refreshPorts(), comet.getStatus().then(applyStatus)]);
     window.__cometBootDone = true;
   }
 

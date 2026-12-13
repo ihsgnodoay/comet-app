@@ -10,7 +10,7 @@ import * as path from 'node:path';
 import { SerialService } from './SerialService';
 import { SessionStore } from './SessionStore';
 import { SettingsStore } from './SettingsStore';
-import { registerIpc, pushPorts, type Backend } from './ipc';
+import { registerIpc, type Backend } from './ipc';
 
 // 空闲时渲染进程会把一百多 MB 算进私有内存。这个界面是文本日志，关掉硬件加速后
 // 进程树私有内存停在 160MB 以下，日志仍按帧批量画，不靠 GPU 合成。
@@ -60,10 +60,7 @@ function createWindow(): void {
     }
   });
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), SMOKE ? { query: { smoke: '1' } } : undefined);
-  win.webContents.on('did-finish-load', () => {
-    diag('[did-finish-load]');
-    if (backend) pushPorts(backend);
-  });
+  if (SMOKE) win.webContents.on('did-finish-load', () => diag('[did-finish-load]'));
   win.webContents.on('console-message', (_e, level, message) => {
     diag('[console L' + level + '] ' + message);
     // Electron 开发期的 CSP 提示不属于运行时错误，打包后不会出现

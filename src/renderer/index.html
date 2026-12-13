@@ -141,23 +141,24 @@
 		}
 
 		.brand:hover .brand-mark {
-			background: color-mix(in srgb, currentColor 24%, transparent)
+			background: color-mix(in srgb, var(--brand-color) 24%, transparent)
 		}
 
 		.brand-mark {
+			--brand-color: var(--err);
 			width: 34px;
 			height: 34px;
 			border-radius: 9px;
-			background: color-mix(in srgb, currentColor 12%, transparent);
+			background: color-mix(in srgb, var(--brand-color) 12%, transparent);
 			display: flex;
 			align-items: center;
 			justify-content: center;
-			color: var(--err);
+			color: var(--brand-color);
 			transition: color .15s, background .15s
 		}
 
 		body.port-connected .brand-mark {
-			color: var(--ok)
+			--brand-color: var(--ok)
 		}
 
 		.brand-mark svg {
@@ -2983,20 +2984,17 @@ body.no-session .settings-away{display:block}
 					<div class="side-view view-settings">
 						<div class="side-head">
 							<span class="side-title">连接设置</span>
-							<span class="count" id="setPortTag">COM3</span>
+							<span class="count" id="setPortTag">—</span>
 						</div>
 						<p class="settings-away">连接设置显示在主窗口中央。<br>连接成功后，该会话会保存到「设备」栏。</p>
 						<div class="settings-body">
-							<div class="state-badge" id="stateBadge"><span class="pulse"></span><span
-									id="stateText">CONNECTED</span>
+							<div class="state-badge off" id="stateBadge"><span class="pulse"></span><span
+									id="stateText">SELECT PORT</span>
 							</div>
 							<div class="field"><label>名称</label><input class="f-name" id="fName" placeholder="给这个设备起个名字，留空则用端口名" autocomplete="off" maxlength="40"></div>
 							<div class="field"><label>端口</label>
 								<div class="sel"><select id="fPort">
-										<option>COM3</option>
-										<option>COM5</option>
-										<option>COM7</option>
-										<option>COM12</option>
+										<option value="" disabled selected>正在查找串口…</option>
 									</select><svg class="i">
 										<use href="#i-chevron" />
 									</svg></div>
@@ -3074,9 +3072,9 @@ body.no-session .settings-away{display:block}
 								<div class="tg-row"><button class="tg on" data-tg="DTR">DTR</button><button class="tg"
 										data-tg="RTS">RTS</button></div>
 							</div>
-							<button class="primary-btn connected" id="connectBtn"><svg class="i">
-									<use href="#i-unlink" />
-								</svg><span>断开连接</span></button>
+							<button class="primary-btn" id="connectBtn"><svg class="i">
+									<use href="#i-link" />
+								</svg><span>连接端口</span></button>
 							<p class="set-hint">修改参数后需重新连接生效</p>
 							<button class="ghost-btn" id="saveDevBtn" title="不连接，只把当前参数存进左侧设备栏"><svg class="i"><use href="#i-plus"/></svg>保存到设备栏</button>
 						</div>
@@ -3210,8 +3208,8 @@ body.no-session .settings-away{display:block}
 
 						<div class="insp-sec">
 							<h4>端口信息</h4>
-							<div class="kv"><span class="k">设备</span><span class="v" id="iChip">MIMXRT1052</span></div>
-							<div class="kv"><span class="k">端口</span><span class="v" id="iPort">COM3</span></div>
+							<div class="kv"><span class="k">设备</span><span class="v" id="iChip">—</span></div>
+							<div class="kv"><span class="k">端口</span><span class="v" id="iPort">—</span></div>
 							<div class="kv"><span class="k">VID / PID</span><span class="v">1FC9 / 0130</span></div>
 							<div class="kv"><span class="k">驱动</span><span class="v">USB-SERIAL</span></div>
 							<div class="kv"><span class="k">缓冲区</span><span class="v">4096 B</span></div>
@@ -3276,8 +3274,8 @@ body.no-session .settings-away{display:block}
 		</div>
 
 		<footer class="statusbar">
-			<span class="s-item"><span class="s-ok" id="sbState">● 已连接</span></span>
-			<span id="sbPort">COM3 · 115200 8N1</span>
+			<span class="s-item"><span class="s-ok" id="sbState">○ 未连接</span></span>
+			<span id="sbPort">—</span>
 			<span>RX <span id="sbRx">1 284</span> B</span>
 			<span>TX <span id="sbTx">96</span> B</span>
 			<div class="s-right">
