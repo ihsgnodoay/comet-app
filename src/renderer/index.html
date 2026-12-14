@@ -1586,6 +1586,10 @@
 			color: var(--log)
 		}
 
+		.log .ln.rx-error > span {
+			color: var(--err)
+		}
+
 		body[data-theme="homebrew"] :is(.chip.on, .opt.on, .tg.on) {
 			border-color: var(--line-2)
 		}
@@ -1843,10 +1847,23 @@
 			border-color: var(--line-2)
 		}
 
-		.opt.on {
+		.opt.on,
+		.opt:has(.send-pin:checked) {
 			color: var(--acc);
 			border-color: rgba(59, 140, 255, .32);
 			background: var(--acc-soft)
+		}
+
+		label.opt {
+			justify-content: center;
+			line-height: 1;
+			cursor: pointer
+		}
+
+		.send-pin {
+			cursor: pointer;
+			accent-color: var(--acc);
+			margin: 0
 		}
 
 		.opt .tick {
@@ -2030,7 +2047,7 @@
 			color: var(--acc)
 		}
 
-		body[data-theme="nightfall"] .ln[data-dir="rx"] .msg {
+		body[data-theme="nightfall"] .ln[data-dir="rx"]:not(.rx-error) .msg {
 			color: color-mix(in srgb, var(--t1) 75%, var(--rx))
 		}
 
@@ -3140,6 +3157,7 @@ body.no-session .settings-away{display:block}
 					</div>
 					<div class="send-actions">
 						<div class="send-meta">
+							<label class="opt" title="发送成功后保留输入内容"><input type="checkbox" class="tick send-pin"><span>固定</span></label>
 							<button class="opt on" data-opt="hex"><span class="tick"><svg class="i">
 										<use href="#i-check" />
 									</svg></span>HEX 发送</button>

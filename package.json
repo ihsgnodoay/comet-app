@@ -10,6 +10,7 @@
     "typecheck": "tsc -p tsconfig.main.json --noEmit",
     "rebuild": "electron-rebuild -f -w serialport",
     "dev": "npm run build && node scripts/dev.js",
+    "prestart": "npm run build",
     "start": "electron .",
     "dist": "npm run build && electron-builder --win",
     "dist:portable": "npm run build && electron-builder --win portable"

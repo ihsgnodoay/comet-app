@@ -91,6 +91,9 @@
     const line = document.createElement('div');
     line.className = lineHidden(dir, set) ? 'ln hide' : 'ln';
     line.dataset.dir = dir;
+    if (dir === 'rx' && /^[ \t]*\[(?:ERROR|ERR)\]/.test(text)) {
+      line.classList.add('rx-error');
+    }
     const tsEl = document.createElement('span');
     tsEl.className = 'ts';
     tsEl.textContent = ts || stamp();
@@ -397,7 +400,8 @@
       makeOpt('timer', '定时 1000ms'),
       makeOpt('echo', '本地回显')
     ];
-    sendMeta.append(...optBtns);
+    sendMeta.append($('.sendbar label.opt').cloneNode(true), ...optBtns);
+    sendMeta.querySelector('.send-pin').checked = false;
     const sep = document.createElement('div');
     sep.className = 'sep';
     const qLabel = document.createElement('span');
@@ -422,7 +426,6 @@
       tools,
       sendbar,
       sendInput: sendInputWrap.querySelector('.pane-send-input'),
-      sendBtn,
       sendOpts: { ...(base?.sendOpts || opts) },
       optBtns,
       quickHost,
@@ -445,9 +448,7 @@
     paneViews.set(pane.id, view);
     syncSendOptions(view);
     fillPaneQuick(view);
-    view.sendInput.addEventListener('keydown', e => handleSendKey(e, view.sendInput, () => void sendFromPane(view)));
-    view.sendInput.addEventListener('input', () => growSendBox(view.sendInput));
-    view.sendBtn.addEventListener('click', () => void sendFromPane(view));
+    bindSendBar(sendbar, text => buildSendPayload(view.sessionId, text, view.sendOpts));
     view.optBtns.forEach(button => {
       button.addEventListener('click', () => {
         const key = button.dataset.opt;
@@ -481,7 +482,7 @@
       button.classList.toggle('on', key === 'timer' ? view.timer !== null : !!view.sendOpts[key]);
     };
     view.optBtns.forEach(sync);
-    if (!lastMulti) $$('.sendbar .opt').forEach(sync);
+    if (!lastMulti) $$('.sendbar [data-opt]').forEach(sync);
   }
 
   function resetPaneTimer(view) {
@@ -533,15 +534,6 @@
     view.timer = timer;
     syncSendOptions(view);
     if (!lastMulti) toast('定时发送：开');
-  }
-
-  async function sendFromPane(view) {
-    const payload = buildSendPayload(view.sessionId, view.sendInput.value, view.sendOpts);
-    if (!payload) return;
-    const res = await comet.send(payload);
-    if (!res.ok) { toast('发送失败：' + res.error); return; }
-    view.sendInput.value = '';
-    growSendBox(view.sendInput);
   }
 
   function updatePaneHead(pane) {
@@ -1198,14 +1190,28 @@
     submit();
   }
 
-  async function send() {
-    const input = $('#sendInput');
-    const payload = buildSendPayload(sessionId, input.value, opts);
-    if (!payload) return;
-    const res = await comet.send(payload);
-    if (!res.ok) { toast('发送失败：' + res.error); return; }
-    input.value = '';
-    growSendBox(input);
+  function bindSendBar(bar, buildPayload) {
+    const input = bar.querySelector('textarea');
+    const pin = bar.querySelector('.send-pin');
+    let revision = 0;
+    async function send() {
+      const text = input.value;
+      const payload = buildPayload(text);
+      if (!payload) return;
+      const sentRevision = revision;
+      const res = await comet.send(payload);
+      if (!res.ok) { toast('发送失败：' + res.error); return; }
+      if (!pin.checked && revision === sentRevision && input.value === text) {
+        input.value = '';
+        growSendBox(input);
+      }
+    }
+    bar.querySelector('.send-btn').addEventListener('click', send);
+    input.addEventListener('keydown', event => handleSendKey(event, input, send));
+    input.addEventListener('input', () => {
+      revision++;
+      growSendBox(input);
+    });
   }
 
   /* ---------------- 主题 / 字体 ---------------- */
@@ -1744,7 +1750,7 @@
       persist({ autoScroll });
       toast(autoScroll ? '自动滚动：开' : '自动滚动：关');
     });
-    $$('.sendbar .opt').forEach(o => o.addEventListener('click', () => {
+    $$('.sendbar [data-opt]').forEach(o => o.addEventListener('click', () => {
       const key = o.dataset.opt;
       if (key === 'timer') return togglePaneTimer(paneViews.get(focusedPaneId), $('#sendInput'));
       o.classList.toggle('on');
@@ -1757,9 +1763,7 @@
     }));
 
     // 发送 / 日志工具
-    $('#sendBtn').addEventListener('click', send);
-    $('#sendInput').addEventListener('keydown', e => handleSendKey(e, $('#sendInput'), send));
-    $('#sendInput').addEventListener('input', () => growSendBox($('#sendInput')));
+    bindSendBar($('.sendbar'), text => buildSendPayload(sessionId, text, opts));
     $('#simBtn').addEventListener('click', async () => {
       if (!ownsConnection()) { toast('此会话未连接串口'); return; }
       // 合法的 F200 状态帧：AA 55 | 03 | 10 | 2C 01 7F 3C | CRC(FA)
@@ -1876,7 +1880,7 @@
     syncTimestamps();
     $('#scrollChip').classList.toggle('on', autoScroll);
     $$('.chip[data-filter]').forEach(c => c.classList.toggle('on', !!filters[c.dataset.filter]));
-    $$('.sendbar .opt').forEach(o => o.classList.toggle('on', !!opts[o.dataset.opt]));
+    $$('.sendbar [data-opt]').forEach(o => o.classList.toggle('on', !!opts[o.dataset.opt]));
     fillSerialFields(settings.serial);
 
     // 清掉原型里的静态演示数据，界面从真实后端的干净状态开始
