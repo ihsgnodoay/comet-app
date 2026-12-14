@@ -227,5 +227,5 @@ export const DEFAULT_SETTINGS: Settings = {
   mockEnabled: false,
   // 历史字段：现在启动恒为零会话、不自动连接，renderer 不再读取
   autoConnect: false,
-  configVersion: 2
+  configVersion: 3
 };

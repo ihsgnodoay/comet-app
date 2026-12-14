@@ -17,16 +17,15 @@ asarUnpack:
   - node_modules/@serialport/**
 win:
   icon: build/icon.ico
+  artifactName: Comet-Serial-Studio-Portable-${version}-${arch}.${ext}
   files:
     - "!node_modules/koffi/build/koffi/!(win32_${arch})/**/*"
     - "!node_modules/@serialport/bindings-cpp/prebuilds/!(win32-${arch})/**/*"
   target:
     - nsis
-    - portable
+    - zip
 nsis:
   oneClick: false
   allowToChangeInstallationDirectory: true
   createDesktopShortcut: true
   artifactName: Comet-Serial-Studio-Setup-${version}-${arch}.${ext}
-portable:
-  artifactName: Comet-Serial-Studio-Portable-${version}-${arch}.${ext}

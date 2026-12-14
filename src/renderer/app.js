@@ -145,7 +145,7 @@
         q.length = 0;
         return;
       }
-      if (autoScroll && q.length > PAINT_LINES) q.splice(0, q.length - PAINT_LINES);
+      if (pane.autoScroll && q.length > PAINT_LINES) q.splice(0, q.length - PAINT_LINES);
       const batch = q.splice(0, PAINT_LINES);
       paintFragment(pane, batch);
       if (q.length) more = true;
@@ -728,11 +728,11 @@
     if (index >= 0) sessionOrder.splice(index, 1);
     sessionMeta.delete(id);
     if (previousSessionId === id) previousSessionId = null;
-    lineQueues.delete(id);
     hexCache.delete(id);
     for (const pane of paneList()) {
       if (pane.sessionId !== id) continue;
       pane.sessionId = null;
+      lineQueues.delete(pane.id);
     }
   }
 
@@ -1583,6 +1583,7 @@
     $('#connectBtn').addEventListener('click', toggleConnect);
     const os = $('#openSettings');
     if (os) os.addEventListener('click', openSettings);
+    $('#consoleSettings').addEventListener('click', openSettings);
     $$('.tg').forEach(t => t.addEventListener('click', async () => {
       const on = !t.classList.contains('on');
       t.classList.toggle('on', on);

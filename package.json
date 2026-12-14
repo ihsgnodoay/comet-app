@@ -13,7 +13,7 @@
     "prestart": "npm run build",
     "start": "electron .",
     "dist": "npm run build && electron-builder --win",
-    "dist:portable": "npm run build && electron-builder --win portable"
+    "dist:portable": "npm run build && electron-builder --win zip"
   },
   "dependencies": {
     "koffi": "^2.16.4",

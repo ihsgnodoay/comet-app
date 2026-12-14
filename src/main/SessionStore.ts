@@ -64,7 +64,12 @@ export class SessionStore {
 
   create(name: string): string {
     const id = 's' + this.nextId++;
-    this.sessions.set(id, {
+    this.sessions.set(id, this.makeSession(id, name));
+    return id;
+  }
+
+  private makeSession(id: string, name: string): Session {
+    return {
       id,
       name,
       lines: [],
@@ -77,8 +82,7 @@ export class SessionStore {
       txRecent: [],
       rxSeries: new Array(THROUGHPUT_POINTS).fill(0),
       txSeries: new Array(THROUGHPUT_POINTS).fill(0)
-    });
-    return id;
+    };
   }
 
   remove(id: string): void {
@@ -92,8 +96,8 @@ export class SessionStore {
   private get(id: string): Session {
     let s = this.sessions.get(id);
     if (!s) {
-      const newId = this.create('会话');
-      s = this.sessions.get(newId)!;
+      s = this.makeSession(id, '会话');
+      this.sessions.set(id, s);
     }
     return s;
   }

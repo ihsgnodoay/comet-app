@@ -59,6 +59,7 @@ function createWindow(): void {
       spellcheck: false
     }
   });
+  if (backend) backend.win = win;
   win.loadFile(path.join(__dirname, '..', 'renderer', 'index.html'), SMOKE ? { query: { smoke: '1' } } : undefined);
   if (SMOKE) win.webContents.on('did-finish-load', () => diag('[did-finish-load]'));
   win.webContents.on('console-message', (_e, level, message) => {

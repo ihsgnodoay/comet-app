@@ -18,7 +18,7 @@ const parent = process.parentPort;
 
 let port: SerialPort | undefined;
 let closing = false;
-let lines = { dtr: false, rts: false };
+let lines: { dtr: boolean; rts: boolean } | null = null;
 let queue: Promise<void> = Promise.resolve();
 let polling = false;
 let pollDone: Promise<void> = Promise.resolve();
@@ -42,7 +42,7 @@ function isTransient(err: unknown): boolean {
 }
 
 async function applyLines(opened: SerialPort, dtr: boolean, rts: boolean): Promise<void> {
-  if (lines.dtr === dtr && lines.rts === rts) return;
+  if (lines && lines.dtr === dtr && lines.rts === rts) return;
   send({ type: 'setting-signals' });
   await call(callback => opened.set({ dtr, rts }, callback));
   lines = { dtr, rts };
@@ -92,6 +92,7 @@ async function openPort(config: SerialConfig): Promise<void> {
     });
     try {
       await call(callback => opened.open(callback));
+      lines = null;
       await applyLines(opened, dtr, rts);
       port = opened;
       closing = false;
@@ -135,7 +136,7 @@ async function closePort(): Promise<void> {
     current.removeAllListeners();
     port = undefined;
     closing = false;
-    lines = { dtr: false, rts: false };
+    lines = null;
   }
   // usbser 在 CloseHandle 返回后还要一会儿才允许再次 CreateFile。
   if (process.platform === 'win32') await delay(200);

@@ -181,7 +181,7 @@ export class SerialService extends EventEmitter {
         friendlyName: (p as { friendlyName?: string }).friendlyName || p.manufacturer || p.path
       }));
     } catch (err) {
-      this.emit('error', (err as Error).message);
+      if (this.listenerCount('error') > 0) this.emit('error', (err as Error).message);
       return [];
     }
   }

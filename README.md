@@ -2,9 +2,11 @@
 
 ### 打包 Windows 版本
 
-在项目根目录使用 Node.js 22.12.0 或更高版本，依次执行 `npm ci` 和 `npm run dist`。打包完成后，`release` 目录会生成 `Comet-Serial-Studio-Portable-*.exe`（免安装版）和 `Comet-Serial-Studio-Setup-*.exe`（安装版）。
+在项目根目录使用 Node.js 22.12.0 或更高版本，依次执行 `npm ci` 和 `npm run dist`。打包完成后，`release` 目录会生成 `Comet-Serial-Studio-Portable-*.zip`（免安装压缩包）和 `Comet-Serial-Studio-Setup-*.exe`（安装版）。
 
-只需要生成免安装、双击即用的 exe 时，执行 `npm run dist:portable`，产物为 `release/Comet-Serial-Studio-Portable-<版本>-x64.exe`，可直接复制到其他 Windows 电脑运行，无需安装。
+只需要生成免安装版时，执行 `npm run dist:portable`，产物为 `release/Comet-Serial-Studio-Portable-<版本>-x64.zip`。解压一次后直接双击其中的 `Comet 串口工作台.exe` 即可启动，也可把整个文件夹复制到其他 Windows 电脑运行，无需安装。安装版的启动速度同样在亚秒级。
+
+不要改用单文件自解压 exe：它每次启动都要把约 76 MB 的程序解压到临时目录，实测要 3.4–5 秒才能显示窗口；解压后的文件夹或安装版只需 0.2–0.7 秒。`release/win-unpacked` 目录里的 exe 就是解压后的可执行文件。
 
 Windows 版的 serialport 和 koffi 使用依赖包附带的预编译文件。项目安装和打包均无需重新编译这两个模块，Windows 安装包只携带目标架构的预编译文件。
 
